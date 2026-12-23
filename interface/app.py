@@ -14,6 +14,7 @@ from forensics.metadata_analysis import (
     analyze_metadata_file,
     detect_file_format,
 )
+from interface.forensics_views import render_optional_advanced_analysis
 from steganography.image_lsb import (
     InsufficientCapacityError,
     InvalidStegoImageError,
@@ -307,6 +308,9 @@ def _render_hide_section() -> None:
     report = _render_metadata_report(
         uploaded_file.name, original_bytes, "image_hide"
     )
+    render_optional_advanced_analysis(
+        "image", uploaded_file.name, original_bytes, report, "image_hide"
+    )
     detected_format = (
         report.detected_format
         if report is not None
@@ -382,6 +386,9 @@ def _render_extract_section() -> None:
     image_bytes = uploaded_file.getvalue()
     report = _render_metadata_report(
         uploaded_file.name, image_bytes, "image_extract"
+    )
+    render_optional_advanced_analysis(
+        "image", uploaded_file.name, image_bytes, report, "image_extract"
     )
     detected_format = (
         report.detected_format
@@ -548,6 +555,9 @@ def _render_document_hide_section() -> None:
     report = _render_metadata_report(
         uploaded_file.name, original_bytes, "document_hide"
     )
+    render_optional_advanced_analysis(
+        "document", uploaded_file.name, original_bytes, report, "document_hide"
+    )
     detected_format = (
         report.detected_format
         if report is not None
@@ -652,6 +662,9 @@ def _render_document_extract_section() -> None:
     document_bytes = uploaded_file.getvalue()
     report = _render_metadata_report(
         uploaded_file.name, document_bytes, "document_extract"
+    )
+    render_optional_advanced_analysis(
+        "document", uploaded_file.name, document_bytes, report, "document_extract"
     )
     detected_format = (
         report.detected_format
@@ -773,6 +786,9 @@ def _render_audio_hide_section() -> None:
     report = _render_metadata_report(
         uploaded_file.name, audio_bytes, "audio_hide"
     )
+    render_optional_advanced_analysis(
+        "audio", uploaded_file.name, audio_bytes, report, "audio_hide"
+    )
     detected_format = (
         report.detected_format
         if report is not None
@@ -855,6 +871,9 @@ def _render_audio_extract_section() -> None:
     audio_bytes = uploaded_file.getvalue()
     report = _render_metadata_report(
         uploaded_file.name, audio_bytes, "audio_extract"
+    )
+    render_optional_advanced_analysis(
+        "audio", uploaded_file.name, audio_bytes, report, "audio_extract"
     )
     detected_format = (
         report.detected_format

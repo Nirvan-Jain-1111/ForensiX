@@ -68,6 +68,52 @@ malicious or has been altered. Plain-text files generally have no standard
 embedded document metadata. Observations are possible indicators that require
 further investigation, not conclusions about authenticity or tampering.
 
+## Advanced forensic analysis
+
+Advanced analysis is integrated into the existing Image, Audio, and Document
+Steganography sections. Basic metadata, header, and appended-data analysis
+still runs automatically when a file is uploaded. Select **Run Advanced
+Analysis** to run the corresponding optional analyzer on that same upload;
+results persist while the uploaded file stays unchanged. Each analyzer offers a
+combined JSON report containing the basic and advanced findings. No extra
+navigation destinations or uploads are needed.
+
+### Image
+
+Supports PNG, JPEG, BMP, GIF, TIFF, and WEBP raster images. Reports dimensions,
+pixel and grayscale intensity statistics, per-channel RGB statistics and
+histograms, LSB counts and transitions, channel previews, and selectable bit
+planes for each RGB channel. Statistical patterns are observations only; they
+do not establish that an image contains hidden data. Analysis is limited to
+50 MiB and 16 million pixels. Animated images are analyzed using their first
+frame.
+
+### Audio
+
+Supports uncompressed PCM WAV with 8-, 16-, or 32-bit samples. Reports sample
+rate, channels, duration, waveform statistics, clipping observations, an FFT
+frequency spectrum, an STFT spectrogram, and sample LSB statistics. Waveform
+and charts are downsampled for display. Processing is limited to 50 MiB and
+8 million sample values. SNR is not estimated without a clean reference or a
+validated noise-only segment.
+
+### Documents
+
+Supports PDF, DOCX, and TXT. Reports available document metadata, extracted
+text, zero-width and confusable Unicode characters, unusual whitespace, and
+format-specific structure such as PDF page/object/attachment/JavaScript
+indicators and DOCX comments, revision markers, hidden-text formatting,
+embedded objects, and external relationships. Text is limited to 2 million
+characters; PDF inspection is capped at 1,000 pages and 2,000 indexed objects.
+DOCX package and XML parsing also have entry-count and size limits. Embedded
+files and PDF streams are not extracted or decompressed, and scripts, macros,
+and JavaScript are never executed. PDF attachment sizes are shown only when
+declared in the file; otherwise they are unavailable.
+
+Forensic indicators require human review and are not malware verdicts or proof
+of tampering. All three modules reuse the existing dependencies; no additional
+packages are required.
+
 ## Tests
 
 Run the test suite from the project directory:
