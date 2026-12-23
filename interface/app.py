@@ -1,13 +1,19 @@
-"""Streamlit interface for ForensiX image, audio, and document steganography."""
+"""Streamlit interface for ForensiX steganography and metadata analysis."""
 
 from __future__ import annotations
 
 from io import BytesIO
+import hashlib
 from inspect import signature
+import json
 from pathlib import Path
 
 import streamlit as st
 
+from forensics.metadata_analysis import (
+    MetadataAnalysisError,
+    analyze_metadata_file,
+)
 from steganography.image_lsb import (
     InsufficientCapacityError,
     InvalidImageError,
@@ -668,6 +674,75 @@ def _render_about() -> None:
     )
 
 
+def _render_metadata_analysis() -> None:
+    st.header("Metadata Analysis")
+    st.write(
+        "Upload a PNG, BMP, WAV, TXT, or DOCX file to inspect its available "
+        "metadata. Analysis is read-only; observations are possible leads for "
+        "further investigation, not conclusions about tampering."
+    )
+    uploaded_file = st.file_uploader(
+        "Upload a file for metadata analysis",
+        type=["png", "bmp", "wav", "txt", "docx"],
+        key="metadata_analysis_upload",
+    )
+    if uploaded_file is None:
+        return
+
+    data = uploaded_file.getvalue()
+    source_id = (uploaded_file.name, hashlib.sha256(data).hexdigest())
+    if st.button("Analyze metadata", type="primary", key="analyze_metadata"):
+        try:
+            report = analyze_metadata_file(uploaded_file.name, data)
+        except MetadataAnalysisError as error:
+            st.session_state.pop("metadata_analysis_report", None)
+            st.session_state.pop("metadata_analysis_source", None)
+            st.error(str(error))
+            return
+        st.session_state["metadata_analysis_report"] = report.to_dict()
+        st.session_state["metadata_analysis_source"] = source_id
+
+    report_data = st.session_state.get("metadata_analysis_report")
+    if (
+        report_data is None
+        or st.session_state.get("metadata_analysis_source") != source_id
+    ):
+        st.info("Select Analyze metadata to create a report for this file.")
+        return
+
+    st.subheader("Extracted metadata")
+    rows = [
+        {"Field": "Filename", "Value": report_data["filename"]},
+        {"Field": "File size", "Value": f'{report_data["file_size_bytes"]:,} bytes'},
+        {"Field": "File extension", "Value": report_data["file_extension"]},
+        {"Field": "Detected format", "Value": report_data["detected_format"]},
+    ]
+    rows.extend(
+        {"Field": field, "Value": value}
+        for field, value in report_data["metadata"].items()
+    )
+    st.table(rows)
+
+    st.subheader("Forensic observations")
+    if report_data["observations"]:
+        for observation in report_data["observations"]:
+            st.info(observation)
+    else:
+        st.info(
+            "No notable metadata observations were generated. This does not "
+            "establish that the file is authentic or unchanged."
+        )
+
+    report_json = json.dumps(report_data, ensure_ascii=False, indent=2)
+    st.download_button(
+        "Download JSON report",
+        data=report_json.encode("utf-8"),
+        file_name=f"{Path(uploaded_file.name).stem}_metadata.json",
+        mime="application/json",
+        key="download_metadata_report",
+    )
+
+
 def main() -> None:
     app_name = "ForensiX – Digital Forensics and Multi-Format Steganography Toolkit"
     st.set_page_config(page_title=app_name, page_icon="🔎")
@@ -678,6 +753,7 @@ def main() -> None:
             "Image Steganography",
             "Audio Steganography",
             "Document Steganography",
+            "Metadata Analysis",
             "About ForensiX",
         ],
     )
@@ -700,6 +776,8 @@ def main() -> None:
         _render_audio_steganography()
     elif section == "Document Steganography":
         _render_document_steganography()
+    elif section == "Metadata Analysis":
+        _render_metadata_analysis()
     else:
         _render_about()
 
