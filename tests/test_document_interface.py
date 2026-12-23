@@ -43,11 +43,21 @@ def test_document_hide_compare_and_extract_ui(
 
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert not any(
+        "Document information:" in item.label for item in app.expander
+    )
+    assert not any(
+        item.label in {"Filename", "File format", "File size", "Paragraphs", "Words"}
+        for item in app.metric
+    )
     app.text_area[1].set_value("Document interface round trip").run()
     next(button for button in app.button if button.label == "Hide Message").click().run()
 
     assert not app.exception
     stego_bytes = app.session_state["document_compare_stego_bytes"]
+    assert not any(
+        "Document information:" in item.label for item in app.expander
+    )
     stego_filename = app.session_state["document_compare_stego_filename"]
     assert stego_bytes != original_bytes
     assert app.session_state["document_compare_original_bytes"] == original_bytes

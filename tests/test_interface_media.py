@@ -45,10 +45,21 @@ def test_image_preview_embed_compare_and_extract_workflow() -> None:
 
     assert not app.exception
     assert len(app.image) >= 1
+    assert not any(
+        "Image information:" in item.label for item in app.expander
+    )
+    assert not any(
+        item.label
+        in {"Filename", "Image format", "Dimensions", "Color mode", "Total pixels", "File size"}
+        for item in app.metric
+    )
     app.text_area[0].set_value("image preview workflow").run()
     next(button for button in app.button if button.label == "Hide Message").click().run()
 
     assert not app.exception
+    assert not any(
+        "Image information:" in item.label for item in app.expander
+    )
     stego_bytes = app.session_state["image_compare_stego_bytes"]
     assert stego_bytes != original_bytes
     assert len(app.image) >= 2
@@ -72,12 +83,22 @@ def test_audio_playback_embed_compare_and_extract_workflow() -> None:
 
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert not any(
+        "Audio information:" in item.label for item in app.expander
+    )
+    assert not any(
+        item.label in {"Filename", "Audio format", "Duration", "Sample rate", "Channels"}
+        for item in app.metric
+    )
     assert len(app.get("audio")) >= 1
     app.text_area[0].set_value("audio playback workflow").run()
     next(button for button in app.button if button.label == "Embed Message").click().run()
 
     assert not app.exception
     stego_bytes = app.session_state["audio_compare_stego_bytes"]
+    assert not any(
+        "Audio information:" in item.label for item in app.expander
+    )
     assert stego_bytes != original_bytes
     assert len(app.get("audio")) >= 2
     app.file_uploader[1].set_value(
