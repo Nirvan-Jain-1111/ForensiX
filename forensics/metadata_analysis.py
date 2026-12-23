@@ -19,6 +19,7 @@ from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
 from PIL import ExifTags, Image, UnidentifiedImageError
 
+from forensics.appended_data import AppendedDataReport, analyze_appended_data
 from forensics.file_signatures import (
     EXTENSION_FORMATS,
     FORMAT_EXTENSIONS,
@@ -124,6 +125,7 @@ class MetadataReport:
     signature_detected_format: str
     extension_comparison: str
     mismatch_warning: str
+    appended_data_analysis: AppendedDataReport
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation of this report."""
@@ -162,6 +164,7 @@ class MetadataReport:
             "observations": list(self.observations),
             "forensic_observations": list(self.observations),
             "analysis_limited": self.analysis_limited,
+            "appended_data_analysis": self.appended_data_analysis.to_dict(),
         }
 
     def to_json(self) -> str:
@@ -224,6 +227,12 @@ def _make_report(
         )
 
     header_analysis = analyze_file_header(filename, data)
+    appended_data_analysis = analyze_appended_data(
+        filename, data, header_analysis.signature_format
+    )
+    if appended_data_analysis.status == "Appended data detected":
+        observations.append(appended_data_analysis.forensic_observation)
+
     return MetadataReport(
         filename=filename,
         file_size_bytes=len(data),
@@ -245,6 +254,7 @@ def _make_report(
         signature_detected_format=header_analysis.display_format,
         extension_comparison=header_analysis.extension_comparison,
         mismatch_warning=header_analysis.mismatch_warning,
+        appended_data_analysis=appended_data_analysis,
     )
 
 
@@ -406,21 +416,6 @@ def _analyze_image(filename: str, data: bytes) -> MetadataReport:
         observations.append(
             "Image date/time fields differ; review timezone and editing context."
         )
-    if image_format == "JPEG":
-        end_marker = data.rfind(b"\xff\xd9")
-        if end_marker >= 0 and data[end_marker + 2 :].strip(b"\x00\t\r\n "):
-            observations.append(
-                "Non-padding data follows the JPEG end marker; review the trailing "
-                "bytes in context."
-            )
-    elif image_format == "PNG":
-        end_marker = data.rfind(b"\x00\x00\x00\x00IEND\xaeB`\x82")
-        if end_marker >= 0 and data[end_marker + 12 :].strip(b"\x00\t\r\n "):
-            observations.append(
-                "Non-padding data follows the PNG end chunk; review the trailing "
-                "bytes in context."
-            )
-
     return _make_report(
         filename, data, image_format, metadata, observations
     )
@@ -801,13 +796,6 @@ def _base_report(
 def _trailing_data_observations(
     detected_format: str, data: bytes
 ) -> list[str]:
-    if detected_format == "PDF":
-        eof_marker = data.rfind(b"%%EOF")
-        if eof_marker >= 0 and data[eof_marker + 5 :].strip(b"\x00\t\r\n "):
-            return [
-                "Non-whitespace data follows the PDF end marker; review the "
-                "trailing bytes in context."
-            ]
     if detected_format == "BMP" and len(data) >= 6:
         declared_size = int.from_bytes(data[2:6], "little")
         if 0 < declared_size < len(data):
@@ -908,6 +896,7 @@ def analyze_metadata_file(filename: str, data: bytes) -> MetadataReport:
             signature_detected_format=report.signature_detected_format,
             extension_comparison=report.extension_comparison,
             mismatch_warning=report.mismatch_warning,
+            appended_data_analysis=report.appended_data_analysis,
         )
     if not report.observations:
         report = MetadataReport(
@@ -929,5 +918,6 @@ def analyze_metadata_file(filename: str, data: bytes) -> MetadataReport:
             signature_detected_format=report.signature_detected_format,
             extension_comparison=report.extension_comparison,
             mismatch_warning=report.mismatch_warning,
+            appended_data_analysis=report.appended_data_analysis,
         )
     return report

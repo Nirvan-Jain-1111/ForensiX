@@ -30,6 +30,16 @@ message explaining why hiding or extraction is unavailable. The report also
 shows the first 16 bytes in hexadecimal, identifies the format from its
 signature, and compares that result with the filename extension.
 
+The report also checks for bytes following the expected structural end of
+JPEG, PNG, GIF, PDF, and WAV files. It parses JPEG markers, PNG chunks and CRC,
+GIF blocks, the latest valid PDF `startxref`/`%%EOF` revision (ignoring trailing
+whitespace), and the WAV RIFF size declaration. When extra bytes are found, the
+report includes their offset, size, and a short hexadecimal preview. Other
+formats are marked as unsupported for this check; malformed or incomplete
+files are reported separately. Appended bytes are an observation for further
+investigation, not proof of hidden or malicious content. This check is skipped
+for files larger than 50 MiB.
+
 An unrecognized signature or an extension mismatch is an observation for
 review, not a conclusion that a file is malicious. Empty files have no header
 bytes and are reported as having an unknown or unsupported signature.

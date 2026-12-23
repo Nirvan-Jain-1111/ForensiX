@@ -98,6 +98,70 @@ def _render_metadata_report(
     if mismatch_warning != "Not Available":
         st.warning(mismatch_warning)
 
+    appended_analysis = report_data["appended_data_analysis"]
+    st.subheader("Appended data detection")
+
+    def format_offset(value: int | None) -> str:
+        return f"{value:,}" if value is not None else "Not Available"
+
+    st.table(
+        [
+            {"Field": "File name", "Value": appended_analysis["filename"]},
+            {
+                "Field": "Detected file format",
+                "Value": appended_analysis["detected_format"],
+            },
+            {"Field": "Appended data status", "Value": appended_analysis["status"]},
+            {
+                "Field": "Expected end marker or structure",
+                "Value": appended_analysis["expected_end_marker"],
+            },
+            {
+                "Field": "Actual file size (bytes)",
+                "Value": format_offset(
+                    appended_analysis["actual_file_size_bytes"]
+                ),
+            },
+            {
+                "Field": "Expected end position (byte offset)",
+                "Value": format_offset(
+                    appended_analysis["expected_end_position_bytes"]
+                ),
+            },
+            {
+                "Field": "Extra data size (bytes)",
+                "Value": format_offset(
+                    appended_analysis["extra_data_size_bytes"]
+                ),
+            },
+            {
+                "Field": "Starting byte offset of extra data",
+                "Value": format_offset(
+                    appended_analysis["extra_data_offset_bytes"]
+                ),
+            },
+            {
+                "Field": "Extra data preview (hex)",
+                "Value": appended_analysis["extra_data_hex_preview"],
+            },
+        ],
+        alt=f"Format-specific appended-data analysis for {filename}",
+    )
+    appended_status = appended_analysis["status"]
+    appended_observation = appended_analysis["forensic_observation"]
+    if appended_status == "Appended data detected":
+        st.warning(
+            appended_observation,
+            title="Unexpected trailing data detected",
+        )
+    elif appended_status == "Malformed or incomplete file":
+        st.warning(
+            appended_observation,
+            title="File ending could not be verified",
+        )
+    else:
+        st.info(appended_observation)
+
     st.subheader("Format-specific metadata")
     st.table(
         [
@@ -110,7 +174,7 @@ def _render_metadata_report(
     st.subheader("Forensic observations")
     if report.observations:
         for observation in report.observations:
-            if observation == mismatch_warning:
+            if observation in {mismatch_warning, appended_observation}:
                 continue
             st.info(observation)
     else:

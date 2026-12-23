@@ -10,6 +10,7 @@ from PIL import Image, PngImagePlugin
 from pypdf import PdfWriter
 import pytest
 
+from forensics.appended_data import analyze_appended_data
 from forensics.metadata_analysis import (
     analyze_metadata_file,
 )
@@ -332,6 +333,171 @@ def test_report_contains_basic_fields_and_separate_observations() -> None:
     assert report_data["basic_file_information"]["mime_type"] == "application/json"
     assert report_data["basic_file_information"]["sha256"] == report.sha256
     assert report_data["forensic_observations"] == report_data["observations"]
+    assert report_data["appended_data_analysis"]["filename"] == "record.json"
+    assert report_data["appended_data_analysis"]["status"] == (
+        "Appended data detection is not supported for this format."
+    )
+
+
+def _pdf_bytes() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_detects_jpeg_and_png_appended_bytes_at_structural_end() -> None:
+    jpeg_output = BytesIO()
+    Image.new("RGB", (9, 6), (50, 60, 70)).save(jpeg_output, format="JPEG")
+    jpeg_bytes = jpeg_output.getvalue()
+    jpeg_report = analyze_metadata_file("photo.jpg", jpeg_bytes)
+    jpeg_appended_report = analyze_metadata_file(
+        "photo.jpg", jpeg_bytes + b"tail"
+    )
+
+    png_bytes = _png_bytes_with_metadata()
+    png_report = analyze_metadata_file("evidence.png", png_bytes)
+    png_appended_report = analyze_metadata_file(
+        "evidence.png", png_bytes + b"tail"
+    )
+
+    assert jpeg_report.appended_data_analysis.status == (
+        "No unexpected trailing data detected"
+    )
+    assert jpeg_report.appended_data_analysis.expected_end_position_bytes == len(
+        jpeg_bytes
+    )
+    assert jpeg_appended_report.appended_data_analysis.status == (
+        "Appended data detected"
+    )
+    assert jpeg_appended_report.appended_data_analysis.extra_data_offset_bytes == len(
+        jpeg_bytes
+    )
+    assert jpeg_appended_report.appended_data_analysis.extra_data_size_bytes == 4
+    assert jpeg_appended_report.appended_data_analysis.extra_data_hex_preview == (
+        "74 61 69 6C"
+    )
+    assert png_report.appended_data_analysis.status == (
+        "No unexpected trailing data detected"
+    )
+    assert png_appended_report.appended_data_analysis.status == (
+        "Appended data detected"
+    )
+    assert png_appended_report.appended_data_analysis.expected_end_position_bytes == len(
+        png_bytes
+    )
+
+
+def test_gif_structural_end_and_pdf_trailing_whitespace() -> None:
+    gif_output = BytesIO()
+    Image.new("RGB", (4, 3), (10, 20, 30)).save(gif_output, format="GIF")
+    gif_bytes = gif_output.getvalue()
+    gif_report = analyze_metadata_file("animation.gif", gif_bytes)
+    gif_appended_report = analyze_metadata_file(
+        "animation.gif", gif_bytes + b"tail"
+    )
+
+    pdf_bytes = _pdf_bytes()
+    pdf_report = analyze_metadata_file(
+        "paper.pdf", pdf_bytes + b"\r\n \t"
+    )
+
+    assert gif_report.appended_data_analysis.status == (
+        "No unexpected trailing data detected"
+    )
+    assert gif_report.appended_data_analysis.expected_end_position_bytes == len(
+        gif_bytes
+    )
+    assert gif_appended_report.appended_data_analysis.status == (
+        "Appended data detected"
+    )
+    assert gif_appended_report.appended_data_analysis.extra_data_offset_bytes == len(
+        gif_bytes
+    )
+    assert pdf_report.appended_data_analysis.status == (
+        "No unexpected trailing data detected"
+    )
+    assert pdf_report.appended_data_analysis.expected_end_position_bytes < len(
+        pdf_bytes + b"\r\n \t"
+    )
+
+
+def test_pdf_incremental_update_uses_latest_valid_eof() -> None:
+    pdf_bytes = _pdf_bytes()
+    revision_prefix = b"\n% incremental revision\n"
+    xref_offset = len(pdf_bytes) + len(revision_prefix)
+    revision = (
+        revision_prefix
+        + b"xref\n0 1\n0000000000 65535 f \nstartxref\n"
+        + str(xref_offset).encode("ascii")
+        + b"\n%%EOF\n"
+    )
+
+    report = analyze_appended_data(
+        "incremental.pdf", pdf_bytes + revision, "PDF"
+    )
+
+    assert report.status == "No unexpected trailing data detected"
+    expected_end = pdf_bytes + revision
+    assert report.expected_end_position_bytes == (
+        expected_end.rfind(b"%%EOF") + len(b"%%EOF")
+    )
+
+
+def test_detects_pdf_and_wav_structural_size_discrepancies() -> None:
+    pdf_bytes = _pdf_bytes()
+    pdf_report = analyze_metadata_file("paper.pdf", pdf_bytes + b"extra")
+
+    wav_bytes = _wav_bytes_with_software_tag()
+    wav_report = analyze_metadata_file("recording.wav", wav_bytes + b"tail")
+    incomplete_wav = (
+        wav_bytes[:4]
+        + struct.pack("<I", len(wav_bytes) + 10 - 8)
+        + wav_bytes[8:]
+    )
+    incomplete_report = analyze_metadata_file("incomplete.wav", incomplete_wav)
+
+    assert pdf_report.appended_data_analysis.status == "Appended data detected"
+    assert wav_report.appended_data_analysis.status == "Appended data detected"
+    assert wav_report.appended_data_analysis.extra_data_offset_bytes == len(wav_bytes)
+    assert wav_report.appended_data_analysis.extra_data_size_bytes == 4
+    assert incomplete_report.appended_data_analysis.status == (
+        "Malformed or incomplete file"
+    )
+    assert incomplete_report.appended_data_analysis.extra_data_size_bytes is None
+
+
+def test_malformed_empty_and_unsupported_appended_data_results() -> None:
+    malformed_png = analyze_metadata_file(
+        "broken.png", b"\x89PNG\r\n\x1a\nbroken"
+    )
+    empty_report = analyze_metadata_file("empty.png", b"")
+    unknown_report = analyze_metadata_file("blob.bin", b"\x00\x01\x02\x03")
+
+    assert malformed_png.appended_data_analysis.status == (
+        "Malformed or incomplete file"
+    )
+    assert empty_report.appended_data_analysis.status == (
+        "Appended data detection is not supported for this format."
+    )
+    assert unknown_report.appended_data_analysis.status == (
+        "Appended data detection is not supported for this format."
+    )
+    assert "not inferred" in malformed_png.appended_data_analysis.forensic_observation
+
+
+def test_limits_appended_data_analysis_independently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "forensics.appended_data.MAX_APPENDED_DATA_ANALYSIS_BYTES", 8
+    )
+
+    report = analyze_metadata_file("evidence.png", _png_bytes_with_metadata())
+
+    assert report.appended_data_analysis.status == "Analysis limited"
+    assert "exceeds" in report.appended_data_analysis.forensic_observation
 
 
 def test_limits_expensive_format_parsing(monkeypatch: pytest.MonkeyPatch) -> None:

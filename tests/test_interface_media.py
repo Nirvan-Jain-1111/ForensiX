@@ -105,6 +105,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
     assert any(item.value == "File header analysis" for item in app.subheader)
+    assert any(item.value == "Appended data detection" for item in app.subheader)
     assert any(
         "JPEG files can be analyzed, but message hiding" in item.value
         for item in app.info
@@ -120,6 +121,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
 
     assert not app.exception
     assert any(item.value == "File header analysis" for item in app.subheader)
+    assert any(item.value == "Appended data detection" for item in app.subheader)
     assert any(
         "JPEG files can be analyzed, but message extraction" in item.value
         for item in app.info
@@ -128,6 +130,19 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
         button.label == "Download JSON report"
         for button in app.get("download_button")
     )
+
+
+def test_appended_jpeg_bytes_are_reported_in_hide_workflow() -> None:
+    app = _app()
+    image_bytes = _jpeg_bytes() + b"tail"
+
+    app.file_uploader[0].set_value(
+        ("photo.jpg", image_bytes, "image/jpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(item.value == "Appended data detection" for item in app.subheader)
+    assert any("4 byte(s) follow" in item.value for item in app.warning)
 
 
 def test_mp3_gets_report_but_no_audio_steganography() -> None:
@@ -182,4 +197,5 @@ def test_empty_upload_gets_unknown_header_report_without_crashing() -> None:
 
     assert not app.exception
     assert any(item.value == "File header analysis" for item in app.subheader)
+    assert any(item.value == "Appended data detection" for item in app.subheader)
     assert any("unknown signature" in item.value.lower() for item in app.caption)
