@@ -20,6 +20,12 @@ def _png_bytes() -> bytes:
     return image_buffer.getvalue()
 
 
+def _jpeg_bytes() -> bytes:
+    image_buffer = BytesIO()
+    Image.new("RGB", (20, 12), (90, 120, 150)).save(image_buffer, format="JPEG")
+    return image_buffer.getvalue()
+
+
 def _wav_bytes() -> bytes:
     audio_buffer = BytesIO()
     samples = np.arange(4096, dtype="<i2")
@@ -64,6 +70,7 @@ def test_audio_playback_embed_compare_and_extract_workflow() -> None:
     app.file_uploader[0].set_value(("source.wav", original_bytes, "audio/wav")).run()
 
     assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
     assert len(app.get("audio")) >= 1
     app.text_area[0].set_value("audio playback workflow").run()
     next(button for button in app.button if button.label == "Embed Message").click().run()
@@ -75,6 +82,8 @@ def test_audio_playback_embed_compare_and_extract_workflow() -> None:
     app.file_uploader[1].set_value(
         ("source_stego.wav", stego_bytes, "audio/wav")
     ).run()
+    assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
     next(
         button for button in app.button if button.label == "Extract Message"
     ).click().run()
@@ -82,3 +91,64 @@ def test_audio_playback_embed_compare_and_extract_workflow() -> None:
     assert not app.exception
     assert any(item.value == "audio playback workflow" for item in app.text_area)
     assert app.session_state["audio_compare_original_bytes"] == original_bytes
+
+
+def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
+    app = _app()
+    image_bytes = _jpeg_bytes()
+
+    app.file_uploader[0].set_value(
+        ("photo.jpg", image_bytes, "image/jpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert any(
+        "JPEG files can be analyzed, but message hiding" in item.value
+        for item in app.info
+    )
+    assert any(
+        button.label == "Download JSON report"
+        for button in app.get("download_button")
+    )
+
+    app.file_uploader[1].set_value(
+        ("photo.jpg", image_bytes, "image/jpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(
+        "JPEG files can be analyzed, but message extraction" in item.value
+        for item in app.info
+    )
+    assert any(
+        button.label == "Download JSON report"
+        for button in app.get("download_button")
+    )
+
+
+def test_mp3_gets_report_but_no_audio_steganography() -> None:
+    app = _app()
+    mp3_bytes = b"ID3\x04\x00\x00\x00\x00\x00\x00"
+    app.sidebar.radio[0].set_value("Audio Steganography").run()
+
+    app.file_uploader[0].set_value(
+        ("track.mp3", mp3_bytes, "audio/mpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert any(
+        "MP3 files can be analyzed, but message hiding" in item.value
+        for item in app.info
+    )
+
+    app.file_uploader[1].set_value(
+        ("track.mp3", mp3_bytes, "audio/mpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(
+        "MP3 files can be analyzed, but message extraction" in item.value
+        for item in app.info
+    )

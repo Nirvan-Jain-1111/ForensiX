@@ -2,23 +2,17 @@ from io import BytesIO
 import json
 import struct
 from datetime import datetime
-from pathlib import Path
 import wave
+from zipfile import ZipFile
 
 from docx import Document
 from PIL import Image, PngImagePlugin
+from pypdf import PdfWriter
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from forensics.metadata_analysis import (
-    InvalidMetadataFileError,
-    UnsupportedMetadataFormatError,
     analyze_metadata_file,
 )
-
-
-_APP_PATH = Path(__file__).parents[1] / "interface" / "app.py"
-
 
 def _png_bytes_with_metadata() -> bytes:
     output = BytesIO()
@@ -70,8 +64,11 @@ def test_reports_extension_and_detected_format_mismatch() -> None:
 
 
 def test_rejects_corrupted_image_bytes() -> None:
-    with pytest.raises(InvalidMetadataFileError, match="corrupted"):
-        analyze_metadata_file("broken.png", b"\x89PNG\r\n\x1a\nbroken")
+    report = analyze_metadata_file("broken.png", b"\x89PNG\r\n\x1a\nbroken")
+
+    assert report.detected_format == "PNG"
+    assert report.metadata["Format-specific metadata"] == "Not Available"
+    assert any("could not be fully read" in item for item in report.observations)
 
 
 def _wav_bytes_with_software_tag() -> bytes:
@@ -181,53 +178,134 @@ def test_reports_txt_encoding_and_upload_timestamp_limitation() -> None:
 
 
 def test_rejects_non_text_data_with_txt_extension() -> None:
-    with pytest.raises(InvalidMetadataFileError, match="valid text"):
-        analyze_metadata_file("broken.txt", b"\x00\x01\x02\x03")
+    report = analyze_metadata_file("broken.txt", b"\x00\x01\x02\x03")
+
+    assert report.detected_format == "TXT"
+    assert any("could not be fully read" in item for item in report.observations)
 
 
 def test_rejects_corrupted_wav_and_docx_files() -> None:
-    with pytest.raises(InvalidMetadataFileError):
-        analyze_metadata_file("broken.wav", b"RIFF\x04\x00\x00\x00WAVE")
-    with pytest.raises(InvalidMetadataFileError):
-        analyze_metadata_file("broken.docx", b"PK\x03\x04truncated")
+    wav_report = analyze_metadata_file("broken.wav", b"RIFF\x04\x00\x00\x00WAVE")
+    docx_report = analyze_metadata_file("broken.docx", b"PK\x03\x04truncated")
+
+    assert wav_report.detected_format == "WAV"
+    assert docx_report.detected_format in {"DOCX", "ZIP"}
+    assert any("could not be fully read" in item for item in wav_report.observations)
+    assert docx_report.metadata["Format-specific metadata"] == "Not Available"
 
 
-def test_rejects_unsupported_file_formats() -> None:
-    with pytest.raises(UnsupportedMetadataFormatError):
-        analyze_metadata_file("paper.pdf", b"%PDF-1.7")
+def test_generates_basic_report_for_truncated_pdf() -> None:
+    report = analyze_metadata_file("paper.pdf", b"%PDF-1.7")
+
+    assert report.detected_format == "PDF"
+    assert report.mime_type == "application/pdf"
+    assert any("could not be fully read" in item for item in report.observations)
 
 
-def test_metadata_analysis_page_renders_report_and_json_download() -> None:
-    app = AppTest.from_file(str(_APP_PATH), default_timeout=15).run()
-    app.sidebar.radio[0].set_value("Metadata Analysis").run()
+def _flac_bytes_with_title() -> bytes:
+    stream_info = struct.pack(">HH", 4096, 4096) + b"\x00" * 6
+    packed_info = (44100 << 44) | (1 << 41) | (15 << 36)
+    stream_info += packed_info.to_bytes(8, "big") + b"\x00" * 16
+    vendor = b"ForensiX test"
+    comment = b"TITLE=Example FLAC"
+    comments = (
+        struct.pack("<I", len(vendor))
+        + vendor
+        + struct.pack("<I", 1)
+        + struct.pack("<I", len(comment))
+        + comment
+    )
+    blocks = b"\x00\x00\x00\x22" + stream_info
+    blocks += bytes([0x84]) + len(comments).to_bytes(3, "big") + comments
+    return b"fLaC" + blocks
 
-    image_bytes = _png_bytes_with_metadata()
-    app.file_uploader[0].set_value(
-        ("evidence.png", image_bytes, "image/png")
-    ).run()
-    next(
-        button
-        for button in app.button
-        if button.label == "Analyze metadata"
-    ).click().run()
 
-    assert not app.exception
-    assert app.session_state["metadata_analysis_report"]["detected_format"] == "PNG"
-    assert len(app.get("table")) == 1
-    assert any(
-        button.label == "Download JSON report" for button in app.get("download_button")
+def test_extracts_metadata_from_jpeg_and_flac() -> None:
+    image_buffer = BytesIO()
+    Image.new("RGB", (9, 6), (50, 60, 70)).save(image_buffer, format="JPEG")
+
+    image_report = analyze_metadata_file("photo.jpeg", image_buffer.getvalue())
+    audio_report = analyze_metadata_file("sound.flac", _flac_bytes_with_title())
+
+    assert image_report.detected_format == "JPEG"
+    assert image_report.mime_type == "image/jpeg"
+    assert image_report.metadata["Dimensions"] == "9 x 6"
+    assert len(image_report.sha256) == 64
+    assert audio_report.detected_format == "FLAC"
+    assert "Example FLAC" in audio_report.metadata["Tags"]
+
+
+def test_extracts_pdf_metadata_and_page_count() -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.add_metadata({"/Title": "ForensiX sample", "/Author": "Analyst"})
+    output = BytesIO()
+    writer.write(output)
+
+    report = analyze_metadata_file("report.pdf", output.getvalue())
+
+    assert report.detected_format == "PDF"
+    assert report.metadata["Page count"] == "1"
+    assert report.metadata["Title"] == "ForensiX sample"
+    assert report.metadata["Author"] == "Analyst"
+
+
+def test_extracts_xlsx_and_zip_structure_without_extracting_entries() -> None:
+    xlsx_output = BytesIO()
+    with ZipFile(xlsx_output, "w") as archive:
+        archive.writestr(
+            "xl/workbook.xml",
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheets><sheet name="Evidence" sheetId="1"/></sheets></workbook>',
+        )
+    zip_output = BytesIO()
+    with ZipFile(zip_output, "w") as archive:
+        archive.writestr("../outside.txt", "not extracted")
+
+    workbook_report = analyze_metadata_file("case.xlsx", xlsx_output.getvalue())
+    archive_report = analyze_metadata_file("bundle.zip", zip_output.getvalue())
+
+    assert workbook_report.detected_format == "XLSX"
+    assert workbook_report.metadata["Worksheet names"] == "Evidence"
+    assert archive_report.detected_format == "ZIP"
+    assert archive_report.metadata["Entry count"] == "1"
+    assert any("no entries were extracted" in item for item in archive_report.observations)
+
+
+def test_identifies_video_json_and_unknown_generic_formats() -> None:
+    video_bytes = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 12
+    video_report = analyze_metadata_file("clip.mp4", video_bytes)
+    json_report = analyze_metadata_file("record.json", b'{"case": 1}')
+    generic_report = analyze_metadata_file("blob.bin", b"\x00\x01\x02\x03")
+
+    assert video_report.detected_format == "MP4"
+    assert video_report.metadata["Format-specific metadata"] == "Not Available"
+    assert json_report.detected_format == "JSON"
+    assert json_report.metadata["Top-level keys"] == "case"
+    assert generic_report.detected_format == "Unknown"
+    assert len(generic_report.sha256) == 64
+
+
+def test_report_contains_basic_fields_and_separate_observations() -> None:
+    report = analyze_metadata_file("record.json", b'{"case": 1}')
+    report_data = report.to_dict()
+
+    assert report_data["basic_file_information"]["filename"] == "record.json"
+    assert report_data["basic_file_information"]["file_size_readable"]
+    assert report_data["basic_file_information"]["mime_type"] == "application/json"
+    assert report_data["basic_file_information"]["sha256"] == report.sha256
+    assert report_data["forensic_observations"] == report_data["observations"]
+
+
+def test_limits_expensive_format_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "forensics.metadata_analysis.MAX_ANALYSIS_FILE_BYTES",
+        len(b"\x89PNG\r\n\x1a\n") - 1,
     )
 
+    report = analyze_metadata_file("large.png", b"\x89PNG\r\n\x1a\n")
 
-def test_metadata_analysis_page_reports_invalid_upload() -> None:
-    app = AppTest.from_file(str(_APP_PATH), default_timeout=15).run()
-    app.sidebar.radio[0].set_value("Metadata Analysis").run()
-    app.file_uploader[0].set_value(("broken.png", b"invalid", "image/png")).run()
-    next(
-        button
-        for button in app.button
-        if button.label == "Analyze metadata"
-    ).click().run()
-
-    assert not app.exception
-    assert any("corrupted" in item.value for item in app.error)
+    assert report.analysis_limited
+    assert report.detected_format == "PNG"
+    assert report.metadata["Format-specific metadata"] == "Not Available"
+    assert report.file_size_bytes == len(b"\x89PNG\r\n\x1a\n")

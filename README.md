@@ -1,8 +1,10 @@
 # ForensiX – Multi-Format Steganography and Digital Forensics Toolkit
 
 ForensiX supports message hiding and extraction for PNG/BMP images, PCM WAV
-audio, and TXT/DOCX documents. Its Metadata Analysis section reads available
-file metadata and exports a JSON report without modifying the uploaded file.
+audio, and TXT/DOCX documents. Every file uploaded in a Hide Message or Extract
+Message workflow is automatically identified and analyzed. The report is
+read-only and can be downloaded as JSON, even when the file is unsupported for
+steganography.
 
 ## Installation
 
@@ -20,15 +22,33 @@ From the project directory:
 py -3 main.py
 ```
 
-Select **Metadata Analysis**, upload a PNG, BMP, WAV, TXT, or DOCX file, and
-choose **Analyze metadata**. The report displays file properties and available
-metadata, lists observations that may warrant further investigation, and
-provides a JSON download.
+Choose an image, audio, or document workflow and upload a file. Its **File
+Metadata Report** appears automatically with basic file information,
+format-specific metadata, possible forensic observations, and a JSON download.
+Unsupported steganography formats still receive a report and a separate
+message explaining why hiding or extraction is unavailable.
+
+## Metadata coverage
+
+Signature-based detection and specialized parsers are provided for common
+raster images (PNG, JPEG, BMP, GIF, TIFF, and WEBP), SVG, WAV and common tagged
+audio formats (MP3, FLAC, AAC, OGG, and M4A), DOCX/XLSX/PPTX, PDF, ZIP/TAR/GZIP,
+JSON, XML, CSV, and common text files. Video formats (MP4, AVI, MKV, MOV, and
+WEBM), legacy Office documents, RAR/7Z, and unknown formats receive basic
+identification and file information when recognized; internal metadata is
+marked unavailable when no safe specialized parser is configured.
+
+Archive contents are never extracted. At most 1000 entries and 100 names are
+reported. Format-specific parsing is skipped above 50 MiB; archive and
+structured-data parsing have a separate 10 MiB limit. The SHA-256 hash and
+basic file information are still reported when format-specific parsing is
+limited. Browser uploads do not provide the source file's filesystem creation
+or modification timestamps.
 
 Missing or inconsistent metadata is not, by itself, evidence that a file is
 malicious or has been altered. Plain-text files generally have no standard
-embedded document metadata. Browser uploads also do not provide the source
-file's filesystem creation or modification timestamps.
+embedded document metadata. Observations are possible indicators that require
+further investigation, not conclusions about authenticity or tampering.
 
 ## Tests
 

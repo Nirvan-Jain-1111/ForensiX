@@ -42,6 +42,7 @@ def test_document_hide_compare_and_extract_ui(
     app.file_uploader[0].set_value((filename, original_bytes, mime_type)).run()
 
     assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
     app.text_area[1].set_value("Document interface round trip").run()
     next(button for button in app.button if button.label == "Hide Message").click().run()
 
@@ -57,6 +58,8 @@ def test_document_hide_compare_and_extract_ui(
     app.file_uploader[1].set_value(
         (stego_filename, stego_bytes, mime_type)
     ).run()
+    assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
     next(
         button for button in app.button if button.label == "Extract Message"
     ).click().run()
@@ -64,4 +67,31 @@ def test_document_hide_compare_and_extract_ui(
     assert not app.exception
     assert any(
         item.value == "Document interface round trip" for item in app.text_area
+    )
+
+
+def test_pdf_gets_metadata_report_but_no_document_steganography() -> None:
+    app = AppTest.from_file(str(_APP_PATH), default_timeout=15).run()
+    app.sidebar.radio[0].set_value("Document Steganography").run()
+    pdf_bytes = b"%PDF-1.7\n"
+
+    app.file_uploader[0].set_value(
+        ("report.pdf", pdf_bytes, "application/pdf")
+    ).run()
+
+    assert not app.exception
+    assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert any(
+        "PDF files can be analyzed, but message hiding" in item.value
+        for item in app.info
+    )
+
+    app.file_uploader[1].set_value(
+        ("report.pdf", pdf_bytes, "application/pdf")
+    ).run()
+
+    assert not app.exception
+    assert any(
+        "PDF files can be analyzed, but message extraction" in item.value
+        for item in app.info
     )

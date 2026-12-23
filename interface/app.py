@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 from io import BytesIO
-import hashlib
 from inspect import signature
-import json
 from pathlib import Path
 
 import streamlit as st
 
 from forensics.metadata_analysis import (
     MetadataAnalysisError,
+    MetadataReport,
     analyze_metadata_file,
+    detect_file_format,
 )
 from steganography.image_lsb import (
     InsufficientCapacityError,
-    InvalidImageError,
     InvalidStegoImageError,
     SteganographyError,
     embed_message,
@@ -51,6 +50,59 @@ _IMAGE_WIDTH_SUPPORTED = "width" in signature(st.image).parameters
 
 def _format_size(size: int) -> str:
     return f"{size:,} bytes"
+
+
+def _render_metadata_report(
+    filename: str, data: bytes, key_prefix: str
+) -> MetadataReport | None:
+    try:
+        report = analyze_metadata_file(filename, data)
+    except MetadataAnalysisError as error:
+        st.error(f"Metadata report could not be generated: {error}")
+        return None
+
+    report_data = report.to_dict()
+    st.subheader("File Metadata Report")
+    st.subheader("Basic file information")
+    st.table(
+        report_data["basic_file_information"],
+        alt=f"Basic file information for {filename}",
+    )
+
+    st.subheader("Format-specific metadata")
+    st.table(
+        [
+            {"Field": field, "Value": value}
+            for field, value in report_data["metadata"].items()
+        ],
+        alt=f"Available format-specific metadata for {filename}",
+    )
+
+    st.subheader("Forensic observations")
+    if report.observations:
+        for observation in report.observations:
+            st.info(observation)
+    else:
+        st.info(
+            "No notable metadata observations were generated. This does not "
+            "establish that the file is authentic or unchanged."
+        )
+
+    st.download_button(
+        "Download JSON report",
+        data=report.to_json().encode("utf-8"),
+        file_name=f"{Path(filename).stem}_metadata.json",
+        mime="application/json",
+        key=f"{key_prefix}_metadata_json",
+    )
+    return report
+
+
+def _normalized_document_filename(filename: str, detected_format: str) -> str:
+    extension = ".txt" if detected_format == "TXT" else ".docx"
+    if Path(filename).suffix.lower() == extension:
+        return filename
+    return f"{Path(filename).stem}{extension}"
 
 
 def _show_image_information(
@@ -150,7 +202,6 @@ def _render_hide_section() -> None:
     st.write("Choose a PNG or BMP image, then enter the text to hide.")
     uploaded_file = st.file_uploader(
         "Upload an image",
-        type=["png", "bmp"],
         key="hide_image",
     )
     if uploaded_file is None:
@@ -158,6 +209,22 @@ def _render_hide_section() -> None:
         return
 
     original_bytes = uploaded_file.getvalue()
+    report = _render_metadata_report(
+        uploaded_file.name, original_bytes, "image_hide"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, original_bytes)
+    )
+    if detected_format not in {"PNG", "BMP"}:
+        st.info(
+            f"{detected_format} files can be analyzed, but message hiding "
+            "currently supports PNG and BMP images only."
+        )
+        _clear_comparison("image")
+        return
+
     _remember_comparison_source("image", original_bytes, uploaded_file.name)
     try:
         image = load_supported_image(original_bytes)
@@ -212,13 +279,27 @@ def _render_extract_section() -> None:
     st.write("Upload a PNG or BMP image created with this toolkit.")
     uploaded_file = st.file_uploader(
         "Upload a stego-image",
-        type=["png", "bmp"],
         key="extract_image",
     )
     if uploaded_file is None:
         return
 
     image_bytes = uploaded_file.getvalue()
+    report = _render_metadata_report(
+        uploaded_file.name, image_bytes, "image_extract"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, image_bytes)
+    )
+    if detected_format not in {"PNG", "BMP"}:
+        st.info(
+            f"{detected_format} files can be analyzed, but message extraction "
+            "currently supports PNG and BMP images only."
+        )
+        return
+
     try:
         image = load_supported_image(image_bytes)
     except SteganographyError as error:
@@ -362,7 +443,6 @@ def _render_document_hide_section() -> None:
     st.write("Upload a TXT or DOCX document, then enter the text to hide.")
     uploaded_file = st.file_uploader(
         "Upload a document",
-        type=["txt", "docx"],
         key="hide_document",
     )
     if uploaded_file is None:
@@ -370,9 +450,28 @@ def _render_document_hide_section() -> None:
         return
 
     original_bytes = uploaded_file.getvalue()
-    _remember_comparison_source("document", original_bytes, uploaded_file.name)
+    report = _render_metadata_report(
+        uploaded_file.name, original_bytes, "document_hide"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, original_bytes)
+    )
+    if detected_format not in {"TXT", "DOCX"}:
+        _clear_comparison("document")
+        st.info(
+            f"{detected_format} files can be analyzed, but message hiding "
+            "currently supports TXT and DOCX documents only."
+        )
+        return
+    document_filename = _normalized_document_filename(
+        uploaded_file.name, detected_format
+    )
+
+    _remember_comparison_source("document", original_bytes, document_filename)
     try:
-        original_info = inspect_document(original_bytes, uploaded_file.name)
+        original_info = inspect_document(original_bytes, document_filename)
     except DocumentSteganographyError as error:
         _clear_comparison("document")
         st.error(str(error))
@@ -395,11 +494,11 @@ def _render_document_hide_section() -> None:
     if st.button("Hide Message", type="primary"):
         try:
             stego_bytes = embed_document_message(
-                original_bytes, uploaded_file.name, message
+                original_bytes, document_filename, message
             )
             stego_filename = (
-                f"{Path(uploaded_file.name).stem}_stego"
-                f"{Path(uploaded_file.name).suffix.lower()}"
+                f"{Path(document_filename).stem}_stego"
+                f"{Path(document_filename).suffix.lower()}"
             )
             stego_info = inspect_document(stego_bytes, stego_filename)
         except DocumentSteganographyError as error:
@@ -450,15 +549,32 @@ def _render_document_extract_section() -> None:
     st.write("Upload a ForensiX TXT or DOCX document.")
     uploaded_file = st.file_uploader(
         "Upload a document",
-        type=["txt", "docx"],
         key="extract_document",
     )
     if uploaded_file is None:
         return
 
     document_bytes = uploaded_file.getvalue()
+    report = _render_metadata_report(
+        uploaded_file.name, document_bytes, "document_extract"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, document_bytes)
+    )
+    if detected_format not in {"TXT", "DOCX"}:
+        st.info(
+            f"{detected_format} files can be analyzed, but message extraction "
+            "currently supports TXT and DOCX documents only."
+        )
+        return
+    document_filename = _normalized_document_filename(
+        uploaded_file.name, detected_format
+    )
+
     try:
-        document = inspect_document(document_bytes, uploaded_file.name)
+        document = inspect_document(document_bytes, document_filename)
     except DocumentSteganographyError as error:
         st.error(str(error))
         return
@@ -470,7 +586,7 @@ def _render_document_extract_section() -> None:
     if st.button("Extract Message", type="primary"):
         try:
             message = extract_document_message(
-                document_bytes, uploaded_file.name
+                document_bytes, document_filename
             )
         except NoHiddenMessageError as error:
             st.info(str(error))
@@ -552,7 +668,6 @@ def _render_audio_hide_section() -> None:
     st.write("Upload a PCM WAV file and enter the text to hide.")
     uploaded_file = st.file_uploader(
         "Upload WAV audio",
-        type=["wav"],
         key="hide_audio",
     )
     if uploaded_file is None:
@@ -560,6 +675,22 @@ def _render_audio_hide_section() -> None:
         return
 
     audio_bytes = uploaded_file.getvalue()
+    report = _render_metadata_report(
+        uploaded_file.name, audio_bytes, "audio_hide"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, audio_bytes)
+    )
+    if detected_format != "WAV":
+        _clear_comparison("audio")
+        st.info(
+            f"{detected_format} files can be analyzed, but message hiding "
+            "currently supports WAV audio only."
+        )
+        return
+
     _remember_comparison_source("audio", audio_bytes, uploaded_file.name)
     try:
         audio = load_wav(audio_bytes)
@@ -621,13 +752,27 @@ def _render_audio_extract_section() -> None:
     st.write("Upload a WAV file created with ForensiX.")
     uploaded_file = st.file_uploader(
         "Upload modified WAV audio",
-        type=["wav"],
         key="extract_audio",
     )
     if uploaded_file is None:
         return
 
     audio_bytes = uploaded_file.getvalue()
+    report = _render_metadata_report(
+        uploaded_file.name, audio_bytes, "audio_extract"
+    )
+    detected_format = (
+        report.detected_format
+        if report is not None
+        else detect_file_format(uploaded_file.name, audio_bytes)
+    )
+    if detected_format != "WAV":
+        st.info(
+            f"{detected_format} files can be analyzed, but message extraction "
+            "currently supports WAV audio only."
+        )
+        return
+
     try:
         audio = load_wav(audio_bytes)
     except AudioSteganographyError as error:
@@ -674,75 +819,6 @@ def _render_about() -> None:
     )
 
 
-def _render_metadata_analysis() -> None:
-    st.header("Metadata Analysis")
-    st.write(
-        "Upload a PNG, BMP, WAV, TXT, or DOCX file to inspect its available "
-        "metadata. Analysis is read-only; observations are possible leads for "
-        "further investigation, not conclusions about tampering."
-    )
-    uploaded_file = st.file_uploader(
-        "Upload a file for metadata analysis",
-        type=["png", "bmp", "wav", "txt", "docx"],
-        key="metadata_analysis_upload",
-    )
-    if uploaded_file is None:
-        return
-
-    data = uploaded_file.getvalue()
-    source_id = (uploaded_file.name, hashlib.sha256(data).hexdigest())
-    if st.button("Analyze metadata", type="primary", key="analyze_metadata"):
-        try:
-            report = analyze_metadata_file(uploaded_file.name, data)
-        except MetadataAnalysisError as error:
-            st.session_state.pop("metadata_analysis_report", None)
-            st.session_state.pop("metadata_analysis_source", None)
-            st.error(str(error))
-            return
-        st.session_state["metadata_analysis_report"] = report.to_dict()
-        st.session_state["metadata_analysis_source"] = source_id
-
-    report_data = st.session_state.get("metadata_analysis_report")
-    if (
-        report_data is None
-        or st.session_state.get("metadata_analysis_source") != source_id
-    ):
-        st.info("Select Analyze metadata to create a report for this file.")
-        return
-
-    st.subheader("Extracted metadata")
-    rows = [
-        {"Field": "Filename", "Value": report_data["filename"]},
-        {"Field": "File size", "Value": f'{report_data["file_size_bytes"]:,} bytes'},
-        {"Field": "File extension", "Value": report_data["file_extension"]},
-        {"Field": "Detected format", "Value": report_data["detected_format"]},
-    ]
-    rows.extend(
-        {"Field": field, "Value": value}
-        for field, value in report_data["metadata"].items()
-    )
-    st.table(rows)
-
-    st.subheader("Forensic observations")
-    if report_data["observations"]:
-        for observation in report_data["observations"]:
-            st.info(observation)
-    else:
-        st.info(
-            "No notable metadata observations were generated. This does not "
-            "establish that the file is authentic or unchanged."
-        )
-
-    report_json = json.dumps(report_data, ensure_ascii=False, indent=2)
-    st.download_button(
-        "Download JSON report",
-        data=report_json.encode("utf-8"),
-        file_name=f"{Path(uploaded_file.name).stem}_metadata.json",
-        mime="application/json",
-        key="download_metadata_report",
-    )
-
-
 def main() -> None:
     app_name = "ForensiX – Digital Forensics and Multi-Format Steganography Toolkit"
     st.set_page_config(page_title=app_name, page_icon="🔎")
@@ -753,7 +829,6 @@ def main() -> None:
             "Image Steganography",
             "Audio Steganography",
             "Document Steganography",
-            "Metadata Analysis",
             "About ForensiX",
         ],
     )
@@ -776,8 +851,6 @@ def main() -> None:
         _render_audio_steganography()
     elif section == "Document Steganography":
         _render_document_steganography()
-    elif section == "Metadata Analysis":
-        _render_metadata_analysis()
     else:
         _render_about()
 
