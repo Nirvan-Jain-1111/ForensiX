@@ -19,6 +19,12 @@ from docx.opc.exceptions import PackageNotFoundError
 from lxml.etree import XMLSyntaxError
 from PIL import ExifTags, Image, UnidentifiedImageError
 
+from forensics.file_signatures import (
+    EXTENSION_FORMATS,
+    FORMAT_EXTENSIONS,
+    analyze_file_header,
+    detect_signature_format,
+)
 from forensics.metadata_extractors import (
     MetadataExtractorError,
     extract_audio_metadata,
@@ -31,50 +37,6 @@ MAX_OFFICE_PACKAGE_ENTRIES = 2000
 MAX_OFFICE_PACKAGE_PART_BYTES = 50 * 1024 * 1024
 MAX_OFFICE_PACKAGE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_TEXT_DETECTION_BYTES = 10 * 1024 * 1024
-_FORMAT_EXTENSIONS = {
-    "PNG": {".png"},
-    "JPEG": {".jpg", ".jpeg"},
-    "BMP": {".bmp"},
-    "GIF": {".gif"},
-    "TIFF": {".tif", ".tiff"},
-    "WEBP": {".webp"},
-    "SVG": {".svg"},
-    "WAV": {".wav"},
-    "MP3": {".mp3"},
-    "FLAC": {".flac"},
-    "AAC": {".aac"},
-    "OGG": {".ogg", ".opus"},
-    "M4A": {".m4a", ".m4b"},
-    "MP4": {".mp4"},
-    "AVI": {".avi"},
-    "MKV": {".mkv"},
-    "MOV": {".mov"},
-    "WEBM": {".webm"},
-    "DOCX": {".docx"},
-    "DOC": {".doc"},
-    "PDF": {".pdf"},
-    "XLSX": {".xlsx"},
-    "XLS": {".xls"},
-    "PPTX": {".pptx"},
-    "PPT": {".ppt"},
-    "CSV": {".csv"},
-    "ZIP": {".zip"},
-    "RAR": {".rar"},
-    "7Z": {".7z"},
-    "TAR": {".tar"},
-    "GZ": {".gz", ".gzip", ".tgz"},
-    "JSON": {".json"},
-    "XML": {".xml"},
-    "TXT": {".txt"},
-    "HTML": {".html", ".htm"},
-    "MARKDOWN": {".md", ".markdown"},
-    "TEXT": {".log", ".ini", ".yaml", ".yml"},
-}
-_EXTENSION_FORMATS = {
-    extension: file_format
-    for file_format, extensions in _FORMAT_EXTENSIONS.items()
-    for extension in extensions
-}
 _FORMAT_MIME_TYPES = {
     "PNG": "image/png",
     "JPEG": "image/jpeg",
@@ -125,11 +87,6 @@ _WAV_INFO_TAGS = {
     b"ITCH": "Technician",
 }
 _IMAGE_FORMATS = {"PNG", "JPEG", "BMP", "GIF", "TIFF", "WEBP"}
-_OFFICE_ARCHIVE_PARTS = {
-    "word/document.xml": "DOCX",
-    "xl/workbook.xml": "XLSX",
-    "ppt/presentation.xml": "PPTX",
-}
 _DOCX_REQUIRED_PARTS = {"[Content_Types].xml", "word/document.xml"}
 _DOCX_APPLICATION_NAMESPACE = (
     "{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}"
@@ -163,6 +120,10 @@ class MetadataReport:
     creation_timestamp: str
     modification_timestamp: str
     analysis_limited: bool
+    header_bytes_hex: str
+    signature_detected_format: str
+    extension_comparison: str
+    mismatch_warning: str
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation of this report."""
@@ -176,6 +137,10 @@ class MetadataReport:
             "creation_timestamp": self.creation_timestamp,
             "modification_timestamp": self.modification_timestamp,
             "sha256": self.sha256,
+            "header_bytes_hex": self.header_bytes_hex,
+            "signature_detected_format": self.signature_detected_format,
+            "extension_comparison": self.extension_comparison,
+            "mismatch_warning": self.mismatch_warning,
         }
         return {
             "filename": self.filename,
@@ -185,6 +150,14 @@ class MetadataReport:
             "mime_type": self.mime_type,
             "sha256": self.sha256,
             "basic_file_information": basic_information,
+            "header_analysis": {
+                "filename": self.filename,
+                "file_extension": self.file_extension,
+                "detected_format": self.signature_detected_format,
+                "header_bytes_hex": self.header_bytes_hex,
+                "extension_comparison": self.extension_comparison,
+                "mismatch_warning": self.mismatch_warning,
+            },
             "metadata": dict(self.metadata),
             "observations": list(self.observations),
             "forensic_observations": list(self.observations),
@@ -227,7 +200,7 @@ def _make_report(
     analysis_limited: bool = False,
 ) -> MetadataReport:
     extension = Path(filename).suffix.lower()
-    expected_extensions = _FORMAT_EXTENSIONS.get(detected_format, set())
+    expected_extensions = FORMAT_EXTENSIONS.get(detected_format, set())
     if extension and expected_extensions and extension not in expected_extensions:
         observations.append(
             f"File extension '{extension}' does not match the detected "
@@ -250,6 +223,7 @@ def _make_report(
             + ". Missing metadata is not, by itself, evidence of tampering."
         )
 
+    header_analysis = analyze_file_header(filename, data)
     return MetadataReport(
         filename=filename,
         file_size_bytes=len(data),
@@ -267,6 +241,10 @@ def _make_report(
         creation_timestamp="Not Available",
         modification_timestamp="Not Available",
         analysis_limited=analysis_limited,
+        header_bytes_hex=header_analysis.header_bytes_hex,
+        signature_detected_format=header_analysis.display_format,
+        extension_comparison=header_analysis.extension_comparison,
+        mismatch_warning=header_analysis.mismatch_warning,
     )
 
 
@@ -735,82 +713,6 @@ def _analyze_docx(filename: str, data: bytes) -> MetadataReport:
     return _make_report(filename, data, "DOCX", metadata, observations)
 
 
-def _identify_office_archive(data: bytes) -> str | None:
-    try:
-        with ZipFile(BytesIO(data)) as package:
-            parts = set(package.namelist())
-    except (BadZipFile, OSError):
-        return None
-    for required_part, file_format in _OFFICE_ARCHIVE_PARTS.items():
-        if required_part in parts:
-            return file_format
-    return None
-
-
-def _detect_by_signature(filename: str, data: bytes) -> str | None:
-    extension = Path(filename).suffix.lower()
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "PNG"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "JPEG"
-    if data.startswith(b"BM"):
-        return "BMP"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return "GIF"
-    if data.startswith((b"II*\x00", b"MM\x00*")):
-        return "TIFF"
-    if len(data) >= 12 and data[:4] == b"RIFF":
-        riff_type = data[8:12]
-        if riff_type == b"WAVE":
-            return "WAV"
-        if riff_type == b"WEBP":
-            return "WEBP"
-        if riff_type == b"AVI ":
-            return "AVI"
-    if data.startswith(b"fLaC"):
-        return "FLAC"
-    if data.startswith(b"OggS"):
-        return "OGG"
-    if len(data) > 2 and data[0] == 0xFF and data[1] & 0xF6 == 0xF0:
-        return "AAC"
-    if data.startswith(b"ID3") or (
-        len(data) > 1
-        and data[0] == 0xFF
-        and data[1] & 0xE0 == 0xE0
-    ):
-        return "MP3"
-    if len(data) >= 12 and data[4:8] == b"ftyp":
-        brand = data[8:12].lower()
-        if brand in {b"m4a ", b"m4b ", b"m4p ", b"f4a "}:
-            return "M4A"
-        return "MOV" if brand == b"qt  " else "MP4"
-    if data.startswith(b"\x1a\x45\xdf\xa3"):
-        return "WEBM" if b"webm" in data[:1024].lower() else "MKV"
-    if data.startswith(b"%PDF-"):
-        return "PDF"
-    if data.startswith(b"Rar!\x1a\x07"):
-        return "RAR"
-    if data.startswith(b"7z\xbc\xaf\x27\x1c"):
-        return "7Z"
-    if data.startswith(b"\x1f\x8b"):
-        return "GZ"
-    if len(data) > 262 and data[257:262] == b"ustar":
-        return "TAR"
-    if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
-        return {
-            ".doc": "DOC",
-            ".xls": "XLS",
-            ".ppt": "PPT",
-        }.get(extension, "OLE Compound File")
-    if data.startswith(b"PK"):
-        if len(data) <= 10 * 1024 * 1024:
-            office_format = _identify_office_archive(data)
-            if office_format:
-                return office_format
-        return "ZIP"
-    return None
-
-
 def _detect_text_format(filename: str, data: bytes) -> str | None:
     extension = Path(filename).suffix.lower()
     if extension in {
@@ -827,7 +729,7 @@ def _detect_text_format(filename: str, data: bytes) -> str | None:
         ".yaml",
         ".yml",
     }:
-        return _EXTENSION_FORMATS[extension]
+        return EXTENSION_FORMATS[extension]
 
     sample = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n")
     if not sample:
@@ -859,8 +761,14 @@ def _detect_text_format(filename: str, data: bytes) -> str | None:
 
 def detect_file_format(filename: str, data: bytes) -> str:
     """Identify a file using content signatures first, then its extension."""
-    detected_format = _detect_by_signature(filename, data)
+    detected_format = detect_signature_format(data)
     if detected_format:
+        if detected_format == "OLE Compound File":
+            legacy_format = EXTENSION_FORMATS.get(
+                Path(filename).suffix.lower()
+            )
+            if legacy_format in {"DOC", "XLS", "PPT"}:
+                return legacy_format
         return detected_format
 
     text_format = _detect_text_format(filename, data)
@@ -868,7 +776,7 @@ def detect_file_format(filename: str, data: bytes) -> str:
         return text_format
 
     extension = Path(filename).suffix.lower()
-    return _EXTENSION_FORMATS.get(extension, "Unknown")
+    return EXTENSION_FORMATS.get(extension, "Unknown")
 
 
 def _base_report(
@@ -996,6 +904,10 @@ def analyze_metadata_file(filename: str, data: bytes) -> MetadataReport:
             creation_timestamp=report.creation_timestamp,
             modification_timestamp=report.modification_timestamp,
             analysis_limited=report.analysis_limited,
+            header_bytes_hex=report.header_bytes_hex,
+            signature_detected_format=report.signature_detected_format,
+            extension_comparison=report.extension_comparison,
+            mismatch_warning=report.mismatch_warning,
         )
     if not report.observations:
         report = MetadataReport(
@@ -1013,5 +925,9 @@ def analyze_metadata_file(filename: str, data: bytes) -> MetadataReport:
             creation_timestamp=report.creation_timestamp,
             modification_timestamp=report.modification_timestamp,
             analysis_limited=report.analysis_limited,
+            header_bytes_hex=report.header_bytes_hex,
+            signature_detected_format=report.signature_detected_format,
+            extension_comparison=report.extension_comparison,
+            mismatch_warning=report.mismatch_warning,
         )
     return report

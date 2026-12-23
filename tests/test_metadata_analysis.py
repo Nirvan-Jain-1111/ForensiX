@@ -42,6 +42,9 @@ def test_extracts_image_properties_exif_and_software() -> None:
     assert "2024:04:05 06:07:08" in report.metadata["Date/time information"]
     assert report.metadata["Software"] == "Example Editor"
     assert "Description" in report.metadata["Other embedded metadata"]
+    assert report.signature_detected_format == "PNG"
+    assert report.extension_comparison == "Consistent"
+    assert report.header_bytes_hex == "89 50 4E 47 0D 0A 1A 0A 00 00 00 0D 49 48 44 52"
 
 
 def test_reports_absent_image_metadata_as_not_available() -> None:
@@ -224,15 +227,49 @@ def test_extracts_metadata_from_jpeg_and_flac() -> None:
     image_buffer = BytesIO()
     Image.new("RGB", (9, 6), (50, 60, 70)).save(image_buffer, format="JPEG")
 
-    image_report = analyze_metadata_file("photo.jpeg", image_buffer.getvalue())
+    image_report = analyze_metadata_file("photo.jpg", image_buffer.getvalue())
     audio_report = analyze_metadata_file("sound.flac", _flac_bytes_with_title())
 
     assert image_report.detected_format == "JPEG"
+    assert image_report.signature_detected_format == "JPEG"
+    assert image_report.extension_comparison == "Consistent"
     assert image_report.mime_type == "image/jpeg"
     assert image_report.metadata["Dimensions"] == "9 x 6"
     assert len(image_report.sha256) == 64
     assert audio_report.detected_format == "FLAC"
     assert "Example FLAC" in audio_report.metadata["Tags"]
+
+
+def test_reports_zip_signature_and_mismatch_for_jpg_extension() -> None:
+    zip_output = BytesIO()
+    with ZipFile(zip_output, "w") as archive:
+        archive.writestr("evidence.txt", "sample")
+
+    report = analyze_metadata_file("photo.jpg", zip_output.getvalue())
+
+    assert report.signature_detected_format == "ZIP"
+    assert report.extension_comparison == "Mismatch"
+    assert ".jpg" in report.mismatch_warning
+    assert "ZIP" in report.mismatch_warning
+    assert report.to_dict()["header_analysis"]["detected_format"] == "ZIP"
+
+
+def test_unknown_and_empty_uploads_have_safe_header_results() -> None:
+    unknown_report = analyze_metadata_file("blob.bin", b"\x00\x01\x02\x03")
+    empty_report = analyze_metadata_file("empty.png", b"")
+
+    assert unknown_report.signature_detected_format == (
+        "Unknown or unsupported file format"
+    )
+    assert unknown_report.header_bytes_hex == "00 01 02 03"
+    assert unknown_report.extension_comparison == (
+        "Unknown or unsupported file format"
+    )
+    assert empty_report.signature_detected_format == (
+        "Unknown or unsupported file format"
+    )
+    assert empty_report.header_bytes_hex == "Not Available"
+    assert empty_report.mismatch_warning == "Not Available"
 
 
 def test_extracts_pdf_metadata_and_page_count() -> None:

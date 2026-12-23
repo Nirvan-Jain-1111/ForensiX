@@ -1,6 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 import wave
+from zipfile import ZipFile
 
 import numpy as np
 from PIL import Image
@@ -103,6 +104,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
 
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
+    assert any(item.value == "File header analysis" for item in app.subheader)
     assert any(
         "JPEG files can be analyzed, but message hiding" in item.value
         for item in app.info
@@ -117,6 +119,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
     ).run()
 
     assert not app.exception
+    assert any(item.value == "File header analysis" for item in app.subheader)
     assert any(
         "JPEG files can be analyzed, but message extraction" in item.value
         for item in app.info
@@ -152,3 +155,31 @@ def test_mp3_gets_report_but_no_audio_steganography() -> None:
         "MP3 files can be analyzed, but message extraction" in item.value
         for item in app.info
     )
+
+
+def test_renamed_zip_upload_shows_an_extension_mismatch_warning() -> None:
+    app = _app()
+    zip_buffer = BytesIO()
+    with ZipFile(zip_buffer, "w") as archive:
+        archive.writestr("evidence.txt", "sample")
+
+    app.file_uploader[0].set_value(
+        ("photo.jpg", zip_buffer.getvalue(), "image/jpeg")
+    ).run()
+
+    assert not app.exception
+    assert any(item.value == "File header analysis" for item in app.subheader)
+    assert any(
+        "does not match the detected ZIP format" in item.value
+        for item in app.warning
+    )
+
+
+def test_empty_upload_gets_unknown_header_report_without_crashing() -> None:
+    app = _app()
+
+    app.file_uploader[0].set_value(("empty.png", b"", "image/png")).run()
+
+    assert not app.exception
+    assert any(item.value == "File header analysis" for item in app.subheader)
+    assert any("unknown signature" in item.value.lower() for item in app.caption)

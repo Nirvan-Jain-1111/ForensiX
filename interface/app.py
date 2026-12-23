@@ -69,6 +69,35 @@ def _render_metadata_report(
         alt=f"Basic file information for {filename}",
     )
 
+    header_analysis = report_data["header_analysis"]
+    st.subheader("File header analysis")
+    st.table(
+        [
+            {"Field": "File name", "Value": header_analysis["filename"]},
+            {"Field": "File extension", "Value": header_analysis["file_extension"]},
+            {
+                "Field": "Signature-detected format",
+                "Value": header_analysis["detected_format"],
+            },
+            {
+                "Field": "Header bytes (hex)",
+                "Value": header_analysis["header_bytes_hex"],
+            },
+            {
+                "Field": "Extension comparison",
+                "Value": header_analysis["extension_comparison"],
+            },
+        ],
+        alt=f"File header signature and extension comparison for {filename}",
+    )
+    st.caption(
+        "An unknown signature is not, by itself, evidence that a file is "
+        "malicious."
+    )
+    mismatch_warning = header_analysis["mismatch_warning"]
+    if mismatch_warning != "Not Available":
+        st.warning(mismatch_warning)
+
     st.subheader("Format-specific metadata")
     st.table(
         [
@@ -81,6 +110,8 @@ def _render_metadata_report(
     st.subheader("Forensic observations")
     if report.observations:
         for observation in report.observations:
+            if observation == mismatch_warning:
+                continue
             st.info(observation)
     else:
         st.info(

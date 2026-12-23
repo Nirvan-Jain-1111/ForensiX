@@ -26,7 +26,13 @@ Choose an image, audio, or document workflow and upload a file. Its **File
 Metadata Report** appears automatically with basic file information,
 format-specific metadata, possible forensic observations, and a JSON download.
 Unsupported steganography formats still receive a report and a separate
-message explaining why hiding or extraction is unavailable.
+message explaining why hiding or extraction is unavailable. The report also
+shows the first 16 bytes in hexadecimal, identifies the format from its
+signature, and compares that result with the filename extension.
+
+An unrecognized signature or an extension mismatch is an observation for
+review, not a conclusion that a file is malicious. Empty files have no header
+bytes and are reported as having an unknown or unsupported signature.
 
 ## Metadata coverage
 
@@ -42,8 +48,10 @@ Archive contents are never extracted. At most 1000 entries and 100 names are
 reported. Format-specific parsing is skipped above 50 MiB; archive and
 structured-data parsing have a separate 10 MiB limit. The SHA-256 hash and
 basic file information are still reported when format-specific parsing is
-limited. Browser uploads do not provide the source file's filesystem creation
-or modification timestamps.
+limited. ZIP-based Office subtype detection is also bounded to 10 MiB; for
+larger packages the report identifies the ZIP signature and marks the Office
+subtype as unverified. Browser uploads do not provide the source file's
+filesystem creation or modification timestamps.
 
 Missing or inconsistent metadata is not, by itself, evidence that a file is
 malicious or has been altered. Plain-text files generally have no standard
