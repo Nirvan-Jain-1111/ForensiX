@@ -58,110 +58,49 @@ class ConsolidatedForensicReport:
     """Deduplicated forensic findings for one uploaded file."""
 
     sections: dict[str, Any]
+    table_rows: tuple[dict[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return the report sections as JSON-compatible data."""
         return self.sections
 
     def to_markdown(self) -> str:
-        """Render a readable report without merging general file metadata."""
-        sections = self.sections
-        summary = sections["analysis_summary"]
+        """Render all unique report fields as one readable table."""
         lines = [
             "# Consolidated Forensic Report",
             "",
-            "## Analysis Summary",
+            "| Category | Parameter | Value | Status / Remarks |",
+            "| --- | --- | --- | --- |",
         ]
-        lines.extend(_markdown_items("File name", summary["filename"]))
-        lines.extend(
-            _markdown_items("Detected format", summary["detected_format"])
-        )
-        lines.extend(
-            _markdown_items("Automatic checks", summary["automatic_checks"])
-        )
-        lines.extend(
-            _markdown_items("Advanced analyses", summary["advanced_analyses"])
-        )
-
-        for heading, key in (
-            ("File Header Analysis", "file_header_analysis"),
-            ("Appended Data Detection", "appended_data_detection"),
-        ):
-            lines.extend(("", f"## {heading}"))
-            lines.extend(_markdown_items("", sections[key]))
-
-        for heading, key in (
-            ("Image Forensics", "image_forensics"),
-            ("Audio Forensics", "audio_forensics"),
-            ("Document Forensics", "document_forensics"),
-        ):
-            section = sections[key]
-            lines.extend(("", f"## {heading}"))
-            if section["analysis"] is None:
-                lines.extend(
-                    _markdown_items("Result", section["result_note"])
-                )
-            else:
-                lines.extend(
-                    _markdown_items("Findings", section["analysis"])
-                )
-
-        lines.extend(("", "## Suspicious Findings"))
-        findings = sections["suspicious_findings"]
-        if findings:
-            for index, finding in enumerate(findings, start=1):
-                lines.extend(
-                    _markdown_items(f"Finding {index}", finding)
-                )
-        else:
+        for row in self.table_rows:
             lines.append(
-                "- No potential inconsistency or module observation was "
-                "reported by the completed checks."
+                "| "
+                + " | ".join(
+                    _markdown_cell(row[column])
+                    for column in (
+                        "Category",
+                        "Parameter",
+                        "Value",
+                        "Status / Remarks",
+                    )
+                )
+                + " |"
             )
-
-        lines.extend(
-            (
-                "",
-                "## Overall Conclusion",
-                sections["overall_conclusion"],
-                "",
-                "Forensic observations require context and do not, on their "
-                "own, prove malicious activity or tampering. Analyses marked "
-                "not run or not applicable do not establish that no anomalies "
-                "exist.",
-            )
-        )
         return "\n".join(lines) + "\n"
 
 
-def _markdown_items(label: str, value: Any, level: int = 0) -> list[str]:
-    prefix = "  " * level + "- "
-    if isinstance(value, dict):
-        if not value:
-            return [f"{prefix}**{label}:** None"]
-        lines = [f"{prefix}**{label}:**"] if label else []
-        for key, item in value.items():
-            lines.extend(
-                _markdown_items(
-                    str(key).replace("_", " ").title(), item, level + 1
-                )
-            )
-        return lines
-    if isinstance(value, list):
-        if not value:
-            return [f"{prefix}**{label}:** None"]
-        lines = [f"{prefix}**{label}:**"] if label else []
-        for index, item in enumerate(value, start=1):
-            lines.extend(_markdown_items(f"Item {index}", item, level + 1))
-        return lines
-    rendered = json.dumps(value, ensure_ascii=False)
+def _markdown_cell(value: str) -> str:
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace("\r\n", "<br>")
+        .replace("\r", "<br>")
+        .replace("\n", "<br>")
+        .replace("|", "\\|")
+    )
     fence = "`"
-    while fence in rendered:
+    while fence in escaped:
         fence += "`"
-    rendered = f"{fence}{rendered}{fence}"
-    if label:
-        return [f"{prefix}**{label}:** {rendered}"]
-    return [f"{prefix}{rendered}"]
+    return f"{fence}{escaped}{fence}"
 
 
 def _compact_module_analysis(report: ForensicReport) -> dict[str, Any]:
@@ -203,11 +142,325 @@ def _analysis_status(
     return "Not applicable"
 
 
+def _row_status(value: Any, category: str, parameter: str) -> str:
+    if value is None or (
+        isinstance(value, str) and value.strip().lower() in {"", "not available"}
+    ):
+        return "Unavailable"
+    if parameter == "Appended data status":
+        if value == "Appended data detected":
+            return "Detected"
+        if value == "No unexpected trailing data detected":
+            return "Not detected"
+        if value == "Malformed or incomplete file":
+            return "Review"
+        if value == "Appended data detection is not supported for this format.":
+            return "Not applicable"
+        if value == "Analysis limited":
+            return "Limited"
+    if parameter == "Extension comparison":
+        comparison = str(value).lower()
+        if "mismatch" in comparison:
+            return "Review"
+        if "match" in comparison or "consistent" in comparison:
+            return "Consistent"
+        return "Unavailable"
+    if parameter == "Advanced analysis status":
+        return str(value)
+    if category == "Forensic observations":
+        return "Review" if any(
+            word in str(value).lower()
+            for word in ("mismatch", "malformed", "unexpected", "differ")
+        ) else "Informational"
+    return "Generated" if category.endswith("Forensics") else "Available"
+
+
+def _render_report_value(value: Any) -> str:
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    if value is None:
+        return "Not Available"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return str(value)
+
+
+def _parameter_key(parameter: str) -> str:
+    return "".join(character.lower() for character in parameter if character.isalnum())
+
+
+def _analysis_rows(
+    analysis: dict[str, Any], category: str, metadata_report: MetadataReport
+) -> list[tuple[str, Any]]:
+    rows: list[tuple[str, Any]] = []
+
+    def visit(value: Any, path: tuple[str, ...]) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if (
+                    not path
+                    and key == "format"
+                    and category == "Image Forensics"
+                ):
+                    continue
+                if (
+                    key == "document_type"
+                    and category == "Document Forensics"
+                    and str(item).upper() == metadata_report.detected_format
+                ):
+                    continue
+                if key == "dimensions" and isinstance(item, dict):
+                    width = item.get("width")
+                    height = item.get("height")
+                    if width is not None and height is not None:
+                        rows.append(
+                            (
+                                "Dimensions",
+                                f"{width} × {height} pixels",
+                            )
+                        )
+                        continue
+                visit(item, (*path, str(key).replace("_", " ").title()))
+        else:
+            label = " / ".join(path) or category
+            rows.append((label, value))
+
+    visit(analysis, ())
+    return rows
+
+
+def build_consolidated_report_rows(
+    metadata_report: MetadataReport,
+    advanced_report: ForensicReport | None = None,
+) -> tuple[dict[str, str], ...]:
+    """Create one deduplicated, display-ready table for all forensic findings."""
+    if (
+        advanced_report is not None
+        and (
+            advanced_report.metadata_report.filename != metadata_report.filename
+            or advanced_report.metadata_report.sha256 != metadata_report.sha256
+        )
+    ):
+        advanced_report = None
+
+    rows: list[dict[str, str]] = []
+    seen_parameters: set[str] = set()
+    seen_observations: set[str] = set()
+
+    def add(
+        category: str,
+        parameter: str,
+        value: Any,
+        *,
+        status: str | None = None,
+        deduplicate: bool = True,
+    ) -> None:
+        key = _parameter_key(parameter)
+        if deduplicate and key in seen_parameters:
+            return
+        if deduplicate:
+            seen_parameters.add(key)
+        rendered = _render_report_value(value)
+        rows.append(
+            {
+                "Category": category,
+                "Parameter": parameter,
+                "Value": rendered,
+                "Status / Remarks": status or _row_status(
+                    rendered, category, parameter
+                ),
+            }
+        )
+
+    report_data = metadata_report.to_dict()
+    basic = report_data["basic_file_information"]
+    add("Basic Information", "Filename", basic["filename"])
+    add("Basic Information", "File extension", basic["file_extension"])
+    size_bytes = basic["file_size_bytes"]
+    add(
+        "Basic Information",
+        "File size",
+        f"{basic['file_size_readable']} ({size_bytes:,} bytes)",
+    )
+    add("Basic Information", "File format", basic["detected_format"])
+    add("Basic Information", "MIME type", basic["mime_type"])
+    add("Basic Information", "Creation timestamp", basic["creation_timestamp"])
+    add("Basic Information", "Modification timestamp", basic["modification_timestamp"])
+    add("Integrity Analysis", "SHA-256", basic["sha256"], status="Generated")
+
+    header = report_data["header_analysis"]
+    add(
+        "File Header Analysis",
+        "Header signature",
+        header["detected_format"],
+        status=(
+            "Valid"
+            if header["detected_format"] != "Unknown or unsupported file format"
+            else "Unavailable"
+        ),
+    )
+    add("File Header Analysis", "Header bytes (hex)", header["header_bytes_hex"])
+    add(
+        "File Header Analysis",
+        "Extension comparison",
+        header["extension_comparison"],
+    )
+    if header["mismatch_warning"] != "Not Available":
+        add(
+            "File Header Analysis",
+            "Mismatch warning",
+            header["mismatch_warning"],
+            status="Review",
+        )
+
+    appended = report_data["appended_data_analysis"]
+    add(
+        "Integrity Analysis",
+        "Appended data status",
+        appended["status"],
+        status=_row_status(
+            appended["status"], "Integrity Analysis", "Appended data status"
+        ),
+    )
+    for key, label in (
+        ("expected_end_marker", "Expected end marker or structure"),
+        ("expected_end_position_bytes", "Expected end position (byte offset)"),
+        ("extra_data_size_bytes", "Extra data size (bytes)"),
+        ("extra_data_offset_bytes", "Starting byte offset of extra data"),
+        ("extra_data_hex_preview", "Extra data preview (hex)"),
+    ):
+        add("Appended Data Detection", label, appended[key])
+    add(
+        "Appended Data Detection",
+        "Forensic observation",
+        appended["forensic_observation"],
+        status=(
+            "Review"
+            if appended["status"]
+            in {"Appended data detected", "Malformed or incomplete file"}
+            else "Informational"
+        ),
+    )
+
+    for parameter, value in report_data["metadata"].items():
+        if parameter.lower() in {"image format", "audio format"} and str(
+            value
+        ).upper() == metadata_report.detected_format:
+            continue
+        if parameter.lower() in {"width", "height"} and "Dimensions" in report_data[
+            "metadata"
+        ]:
+            continue
+        add("Format-specific Metadata", parameter, value)
+
+    for index, observation in enumerate(
+        (
+            *metadata_report.observations,
+            *(advanced_report.observations if advanced_report is not None else ()),
+        ),
+        start=1,
+    ):
+        if observation in {
+            metadata_report.mismatch_warning,
+            appended["forensic_observation"],
+        } or observation in seen_observations:
+            continue
+        seen_observations.add(observation)
+        add(
+            "Forensic observations",
+            f"Observation {index}",
+            observation,
+            deduplicate=False,
+        )
+
+    supported_formats = {
+        "Image": {"BMP", "GIF", "JPEG", "PNG", "TIFF", "WEBP"},
+        "Audio": {"WAV"},
+        "Document": {"DOCX", "PDF", "TXT"},
+    }
+    advanced_module = (
+        advanced_report.module_name.removeprefix("Advanced ")
+        if advanced_report is not None
+        else None
+    )
+    for name, formats in supported_formats.items():
+        was_run = advanced_module == f"{name} Forensics"
+        analysis_status = _analysis_status(
+            metadata_report.detected_format, formats, was_run
+        )
+        add(
+            f"{name} Forensics",
+            "Advanced analysis status",
+            analysis_status,
+            status=analysis_status,
+            deduplicate=False,
+        )
+        if was_run and advanced_report is not None:
+            analysis = advanced_report.analysis
+            for parameter, value in _analysis_rows(
+                analysis,
+                f"{name} Forensics",
+                metadata_report,
+            ):
+                if _parameter_key(parameter) in seen_parameters:
+                    continue
+                add(
+                    f"{name} Forensics",
+                    parameter,
+                    value,
+                    deduplicate=True,
+                )
+
+    module_observations = (
+        tuple(
+            observation
+            for observation in advanced_report.observations
+            if not observation.startswith("SNR is not estimated")
+        )
+        if advanced_report is not None
+        else ()
+    )
+    has_inconsistency = (
+        metadata_report.mismatch_warning != "Not Available"
+        or appended["status"]
+        in {"Appended data detected", "Malformed or incomplete file"}
+    )
+    if has_inconsistency:
+        conclusion = (
+            "Potential inconsistencies were identified and should be reviewed "
+            "in context. They are not, on their own, proof of malicious activity "
+            "or tampering."
+        )
+    elif module_observations:
+        conclusion = (
+            "The completed checks produced observations for review. Their "
+            "significance depends on file context; they are not proof of hidden "
+            "or malicious content."
+        )
+    else:
+        conclusion = (
+            "No potential inconsistencies or module observations were reported "
+            "by the completed checks."
+        )
+    add(
+        "Overall assessment",
+        "Overall conclusion",
+        conclusion,
+        status=(
+            "Review"
+            if has_inconsistency or module_observations
+            else "Informational"
+        ),
+    )
+
+    return tuple(rows)
+
+
 def build_consolidated_forensic_report(
     metadata_report: MetadataReport,
     advanced_report: ForensicReport | None = None,
 ) -> ConsolidatedForensicReport:
-    """Combine forensic findings while keeping the Metadata Report separate."""
+    """Combine report sections and deduplicated display rows for one file."""
     report_data = metadata_report.to_dict()
     header = report_data["header_analysis"]
     appended = report_data["appended_data_analysis"]
@@ -380,27 +633,31 @@ def build_consolidated_forensic_report(
             "forensic_observation"
         ]
 
+    sections = {
+        "analysis_summary": {
+            "filename": metadata_report.filename,
+            "detected_format": detected_format,
+            "automatic_checks": {
+                "File Header Analysis": "Completed",
+                "Appended Data Detection": appended["status"],
+            },
+            "advanced_analyses": advanced_statuses,
+        },
+        "file_header_analysis": {
+            "file_extension": header["file_extension"],
+            "header_bytes_hex": header["header_bytes_hex"],
+            "extension_comparison": header["extension_comparison"],
+        },
+        "appended_data_detection": appended_fields,
+        "image_forensics": module_section("image", image_analysis),
+        "audio_forensics": module_section("audio", audio_analysis),
+        "document_forensics": module_section("document", document_analysis),
+        "suspicious_findings": findings,
+        "overall_conclusion": conclusion,
+    }
     return ConsolidatedForensicReport(
-        sections={
-            "analysis_summary": {
-                "filename": metadata_report.filename,
-                "detected_format": detected_format,
-                "automatic_checks": {
-                    "File Header Analysis": "Completed",
-                    "Appended Data Detection": appended["status"],
-                },
-                "advanced_analyses": advanced_statuses,
-            },
-            "file_header_analysis": {
-                "file_extension": header["file_extension"],
-                "header_bytes_hex": header["header_bytes_hex"],
-                "extension_comparison": header["extension_comparison"],
-            },
-            "appended_data_detection": appended_fields,
-            "image_forensics": module_section("image", image_analysis),
-            "audio_forensics": module_section("audio", audio_analysis),
-            "document_forensics": module_section("document", document_analysis),
-            "suspicious_findings": findings,
-            "overall_conclusion": conclusion,
-        }
+        sections=sections,
+        table_rows=build_consolidated_report_rows(
+            metadata_report, advanced_report
+        ),
     )

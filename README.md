@@ -23,8 +23,10 @@ py -3 main.py
 ```
 
 Choose an image, audio, or document workflow and upload a file. Its **File
-Metadata Report** appears automatically with basic file information,
-format-specific metadata, possible forensic observations, and a JSON download.
+Metadata Report** appears automatically as one consolidated table with
+categories, unique parameters, values, and status remarks. The report includes
+basic file information, format-specific metadata, header and appended-data
+checks, and forensic observations. A JSON download is also available.
 Unsupported steganography formats still receive a report and a separate
 message explaining why hiding or extraction is unavailable. The report also
 shows the first 16 bytes in hexadecimal, identifies the format from its
@@ -74,8 +76,9 @@ Advanced analysis is integrated into the existing Image, Audio, and Document
 Steganography sections. Basic metadata, header, and appended-data analysis
 still runs automatically when a file is uploaded. Select **Run Advanced
 Analysis** to run the corresponding optional analyzer on that same upload;
-results persist while the uploaded file stays unchanged. Each analyzer offers a
-combined JSON report containing the basic and advanced findings. No extra
+results persist while the uploaded file stays unchanged. Its findings are added
+to the same consolidated table without repeating common file properties. The
+**Download Consolidated Report** action exports the table as Markdown. No extra
 navigation destinations or uploads are needed.
 
 ### Image

@@ -60,8 +60,17 @@ def test_image_analysis_is_optional_and_resets_for_a_changed_upload(caplog) -> N
 
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
-    assert any(item.value == "File header analysis" for item in app.subheader)
-    assert any(item.value == "Appended data detection" for item in app.subheader)
+    assert len(app.dataframe) == 1
+    table = app.dataframe[0].value
+    assert list(table.columns) == [
+        "Category",
+        "Parameter",
+        "Value",
+        "Status / Remarks",
+    ]
+    assert table["Parameter"].tolist().count("Filename") == 1
+    assert table["Parameter"].tolist().count("File size") == 1
+    assert not app.table
     assert any(
         item.label == "Run Advanced Analysis" for item in app.button
     )
@@ -75,6 +84,8 @@ def test_image_analysis_is_optional_and_resets_for_a_changed_upload(caplog) -> N
         item.label == "Download Consolidated Report"
         for item in app.get("download_button")
     )
+    table = app.dataframe[0].value
+    assert "Channels / Red / Mean" in table["Parameter"].tolist()
     _assert_no_arrow_conversion_warnings(caplog)
 
     app.file_uploader[0].set_value(
@@ -111,6 +122,14 @@ def test_audio_analysis_runs_on_request_from_audio_steganography(caplog) -> None
         item.label == "Download Consolidated Report"
         for item in app.get("download_button")
     )
+    assert len(app.dataframe) == 1
+    assert any(
+        category == "Audio Forensics" and parameter != "Advanced analysis status"
+        for category, parameter in zip(
+            app.dataframe[0].value["Category"],
+            app.dataframe[0].value["Parameter"],
+        )
+    )
     _assert_no_arrow_conversion_warnings(caplog)
 
 
@@ -128,16 +147,19 @@ def test_document_analysis_runs_on_request_from_document_steganography(caplog) -
     assert any(
         item.label == "Run Advanced Analysis" for item in app.button
     )
-    assert not any(item.value == "Unicode and whitespace findings" for item in app.subheader)
-
     _click_advanced(app, "document_hide_run_advanced_analysis")
 
     assert not app.exception
-    assert any(
-        item.value == "Unicode and whitespace findings"
-        for item in app.subheader
+    assert not any(
+        item.label in {"Overview", "Text and Unicode", "Document structure"}
+        for item in app.tabs
     )
-    assert any("ZERO WIDTH SPACE" in str(item.value) for item in app.table)
+    assert len(app.dataframe) == 1
+    assert any(
+        "zero width space" in parameter.lower()
+        for parameter in app.dataframe[0].value["Parameter"].tolist()
+    )
+    assert not app.table
     assert any(
         item.label == "Download Consolidated Report"
         for item in app.get("download_button")
@@ -171,6 +193,8 @@ def test_extract_workflows_offer_optional_advanced_analysis(
         item.label == "Download Metadata Report"
         for item in app.get("download_button")
     )
+    assert len(app.dataframe) == 1
+    assert not app.table
     assert not any(
         item.value
         in {

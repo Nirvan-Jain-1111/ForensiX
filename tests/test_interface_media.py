@@ -15,6 +15,11 @@ def _app() -> AppTest:
     return AppTest.from_file(str(_APP_PATH), default_timeout=15).run()
 
 
+def _report_rows(app: AppTest, index: int = 0):
+    assert len(app.dataframe) > index
+    return app.dataframe[index].value
+
+
 def _png_bytes() -> bytes:
     image_buffer = BytesIO()
     Image.new("RGB", (64, 64), (90, 120, 150)).save(image_buffer, format="PNG")
@@ -125,8 +130,9 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
 
     assert not app.exception
     assert any(item.value == "File Metadata Report" for item in app.subheader)
-    assert any(item.value == "File header analysis" for item in app.subheader)
-    assert any(item.value == "Appended data detection" for item in app.subheader)
+    rows = _report_rows(app)
+    assert "Header signature" in rows["Parameter"].tolist()
+    assert "Appended data status" in rows["Parameter"].tolist()
     assert any(
         "JPEG files can be analyzed, but message hiding" in item.value
         for item in app.info
@@ -141,8 +147,9 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
     ).run()
 
     assert not app.exception
-    assert any(item.value == "File header analysis" for item in app.subheader)
-    assert any(item.value == "Appended data detection" for item in app.subheader)
+    rows = _report_rows(app, 1)
+    assert "Header signature" in rows["Parameter"].tolist()
+    assert "Appended data status" in rows["Parameter"].tolist()
     assert any(
         "JPEG files can be analyzed, but message extraction" in item.value
         for item in app.info
@@ -162,8 +169,8 @@ def test_appended_jpeg_bytes_are_reported_in_hide_workflow() -> None:
     ).run()
 
     assert not app.exception
-    assert any(item.value == "Appended data detection" for item in app.subheader)
-    assert any("4 byte(s) follow" in item.value for item in app.warning)
+    rows = _report_rows(app)
+    assert any("4 byte(s) follow" in value for value in rows["Value"].tolist())
 
 
 def test_mp3_gets_report_but_no_audio_steganography() -> None:
@@ -204,10 +211,10 @@ def test_renamed_zip_upload_shows_an_extension_mismatch_warning() -> None:
     ).run()
 
     assert not app.exception
-    assert any(item.value == "File header analysis" for item in app.subheader)
+    rows = _report_rows(app)
     assert any(
-        "does not match the detected ZIP format" in item.value
-        for item in app.warning
+        "does not match the detected ZIP format" in value
+        for value in rows["Value"].tolist()
     )
 
 
@@ -217,6 +224,7 @@ def test_empty_upload_gets_unknown_header_report_without_crashing() -> None:
     app.file_uploader[0].set_value(("empty.png", b"", "image/png")).run()
 
     assert not app.exception
-    assert any(item.value == "File header analysis" for item in app.subheader)
-    assert any(item.value == "Appended data detection" for item in app.subheader)
+    rows = _report_rows(app)
+    assert "Header signature" in rows["Parameter"].tolist()
+    assert "Appended data status" in rows["Parameter"].tolist()
     assert any("unknown signature" in item.value.lower() for item in app.caption)

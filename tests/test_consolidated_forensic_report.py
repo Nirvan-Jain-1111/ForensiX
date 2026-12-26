@@ -6,6 +6,7 @@ from PIL import Image
 from forensics.forensic_report import (
     ForensicReport,
     build_consolidated_forensic_report,
+    build_consolidated_report_rows,
 )
 from forensics.metadata_analysis import analyze_metadata_file
 
@@ -45,22 +46,20 @@ def test_metadata_only_report_marks_advanced_modules_without_merging_metadata() 
     assert "metadata" not in report
     assert "EXIF metadata" not in str(report)
 
-    markdown = build_consolidated_forensic_report(metadata_report).to_markdown()
-    for heading in (
-        "Analysis Summary",
-        "File Header Analysis",
-        "Appended Data Detection",
-        "Image Forensics",
-        "Audio Forensics",
-        "Document Forensics",
-        "Suspicious Findings",
-        "Overall Conclusion",
-    ):
-        assert f"## {heading}" in markdown
-    assert markdown.count("Completed") == 1
-    assert markdown.count("Not run") == 1
-    assert markdown.count("Not applicable") == 2
-    assert markdown.count('"PNG"') == 1
+    consolidated = build_consolidated_forensic_report(metadata_report)
+    markdown = consolidated.to_markdown()
+    assert markdown.count(
+        "| Category | Parameter | Value | Status / Remarks |"
+    ) == 1
+    assert "| `Basic Information` | `File format` | `PNG` |" in markdown
+    assert "| `Image Forensics` | `Advanced analysis status` | `Not run` |" in markdown
+    assert "| `Audio Forensics` | `Advanced analysis status` | `Not applicable` |" in markdown
+    assert "| `Document Forensics` | `Advanced analysis status` | `Not applicable` |" in markdown
+    assert len(consolidated.table_rows) == len(
+        {row["Category"] + row["Parameter"] for row in consolidated.table_rows}
+    )
+    assert sum(row["Parameter"] == "Filename" for row in consolidated.table_rows) == 1
+    assert sum(row["Parameter"] == "SHA-256" for row in consolidated.table_rows) == 1
 
 
 def test_markdown_report_keeps_uploaded_filename_as_literal_text() -> None:
@@ -72,9 +71,7 @@ def test_markdown_report_keeps_uploaded_filename_as_literal_text() -> None:
         metadata_report
     ).to_markdown()
 
-    assert (
-        '`"sample <img src=x onerror=alert(1)>.png"`' in markdown
-    )
+    assert "`sample <img src=x onerror=alert(1)>.png`" in markdown
 
 
 def test_image_results_are_included_without_repeating_metadata_or_histograms() -> None:
@@ -109,6 +106,11 @@ def test_image_results_are_included_without_repeating_metadata_or_histograms() -
     assert "format" not in result["image_forensics"]["analysis"]
     assert "histogram" not in result["image_forensics"]["analysis"]["channels"]["Red"]
     assert result["suspicious_findings"] == []
+
+    rows = build_consolidated_report_rows(metadata_report, advanced_report)
+    assert any(row["Parameter"] == "Channels / Red / Histogram" for row in rows)
+    assert sum(row["Parameter"] == "File format" for row in rows) == 1
+    assert any(row["Parameter"] == "Dimensions" for row in rows)
 
 
 def test_duplicate_observation_preserves_all_sources() -> None:
