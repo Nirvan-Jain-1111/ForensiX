@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,11 @@ from forensics.document_forensics import (
     DocumentForensicsResult,
     analyze_document_file,
 )
-from forensics.forensic_report import ForensicAnalysisError, ForensicReport
+from forensics.forensic_report import (
+    ForensicAnalysisError,
+    ForensicReport,
+    build_consolidated_forensic_report,
+)
 from forensics.image_forensics import ImageForensicsResult, analyze_image_file
 from forensics.metadata_analysis import MetadataReport
 
@@ -35,13 +40,21 @@ def _render_observations(report: ForensicReport) -> None:
         )
 
 
-def _render_report_download(report: ForensicReport, key_prefix: str) -> None:
+def _render_consolidated_report_download(
+    metadata_report: MetadataReport, advanced_report: ForensicReport | None, key: str
+) -> None:
+    report = build_consolidated_forensic_report(
+        metadata_report, advanced_report
+    )
     st.download_button(
-        "Download forensic report (JSON)",
-        data=report.to_json().encode("utf-8"),
-        file_name=f"{Path(report.metadata_report.filename).stem}_forensics.json",
-        mime="application/json",
-        key=f"{key_prefix}_combined_forensic_report",
+        "Download Consolidated Report",
+        data=report.to_markdown().encode("utf-8"),
+        file_name=(
+            f"{Path(metadata_report.filename).stem}_"
+            "consolidated_forensic_report.md"
+        ),
+        mime="text/markdown",
+        key=key,
     )
 
 
@@ -85,11 +98,14 @@ def _render_image_analysis(result: ImageForensicsResult) -> None:
                         f"{analysis['dimensions']['height']} pixels"
                     ),
                 },
-                {"Property": "Total pixels", "Value": analysis["total_pixels"]},
+                {
+                    "Property": "Total pixels",
+                    "Value": f"{analysis['total_pixels']:,}",
+                },
                 {"Property": "Color mode", "Value": analysis["color_mode"]},
                 {
                     "Property": "Distinct RGB colors",
-                    "Value": analysis["distinct_rgb_colors"],
+                    "Value": str(analysis["distinct_rgb_colors"]),
                 },
             ],
             alt="Image format, dimensions, and color properties",
@@ -201,7 +217,7 @@ def _render_audio_analysis(result: AudioForensicsResult) -> None:
         st.table(
             [
                 {"Property": "Sample rate", "Value": f"{properties['sample_rate_hz']:,} Hz"},
-                {"Property": "Channels", "Value": properties["channels"]},
+                {"Property": "Channels", "Value": str(properties["channels"])},
                 {
                     "Property": "Duration",
                     "Value": f"{properties['duration_seconds']:.3f} seconds",
@@ -348,7 +364,10 @@ def _render_document_analysis(result: DocumentForensicsResult) -> None:
         st.subheader(f"{structure['document_type']} properties")
         st.table(
             [
-                {"Property": name.replace("_", " ").title(), "Value": value}
+                {
+                    "Property": name.replace("_", " ").title(),
+                    "Value": str(value),
+                }
                 for name, value in structure.items()
                 if not isinstance(value, (dict, list))
             ],
@@ -368,23 +387,34 @@ def _render_document_analysis(result: DocumentForensicsResult) -> None:
             [
                 {
                     "Finding": "Zero-width character counts",
-                    "Result": text_analysis["zero_width_character_counts"],
+                    "Result": json.dumps(
+                        text_analysis["zero_width_character_counts"],
+                        ensure_ascii=False,
+                    ),
                 },
                 {
                     "Finding": "Confusable character counts",
-                    "Result": text_analysis["confusable_character_counts"],
+                    "Result": json.dumps(
+                        text_analysis["confusable_character_counts"],
+                        ensure_ascii=False,
+                    ),
                 },
                 {
                     "Finding": "Unusual whitespace counts",
-                    "Result": text_analysis["unusual_whitespace_counts"],
+                    "Result": json.dumps(
+                        text_analysis["unusual_whitespace_counts"],
+                        ensure_ascii=False,
+                    ),
                 },
                 {
                     "Finding": "Long space or tab runs",
-                    "Result": text_analysis["long_space_run_count"],
+                    "Result": str(text_analysis["long_space_run_count"]),
                 },
                 {
                     "Finding": "Non-whitespace control characters",
-                    "Result": text_analysis["control_character_occurrence_count"],
+                    "Result": str(
+                        text_analysis["control_character_occurrence_count"]
+                    ),
                 },
             ],
             alt="Zero-width, confusable, whitespace, and control-character findings",
@@ -479,13 +509,16 @@ def render_optional_advanced_analysis(
             st.session_state[result_key] = result
 
     result = st.session_state.get(result_key)
-    if result is None:
-        return
+    if result is not None:
+        if module == "image":
+            _render_image_analysis(result)
+        elif module == "audio":
+            _render_audio_analysis(result)
+        else:
+            _render_document_analysis(result)
 
-    if module == "image":
-        _render_image_analysis(result)
-    elif module == "audio":
-        _render_audio_analysis(result)
-    else:
-        _render_document_analysis(result)
-    _render_report_download(result.report, key_prefix)
+    _render_consolidated_report_download(
+        metadata_report,
+        result.report if result is not None else None,
+        f"{key_prefix}_consolidated_report",
+    )

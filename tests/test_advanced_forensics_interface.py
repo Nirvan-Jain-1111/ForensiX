@@ -46,7 +46,14 @@ def _click_advanced(app: AppTest, key: str) -> AppTest:
     return app
 
 
-def test_image_analysis_is_optional_and_resets_for_a_changed_upload() -> None:
+def _assert_no_arrow_conversion_warnings(caplog) -> None:
+    assert not any(
+        "Arrow-incompatible dataframe columns" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_image_analysis_is_optional_and_resets_for_a_changed_upload(caplog) -> None:
     app = _app_with_upload(
         "Image Steganography", 0, "sample.png", _image_bytes(), "image/png"
     )
@@ -65,9 +72,10 @@ def test_image_analysis_is_optional_and_resets_for_a_changed_upload() -> None:
     assert not app.exception
     assert any(item.value == "RGB intensity histograms" for item in app.subheader)
     assert any(
-        item.label == "Download forensic report (JSON)"
+        item.label == "Download Consolidated Report"
         for item in app.get("download_button")
     )
+    _assert_no_arrow_conversion_warnings(caplog)
 
     app.file_uploader[0].set_value(
         ("replacement.png", _image_bytes((200, 30, 80)), "image/png")
@@ -76,7 +84,7 @@ def test_image_analysis_is_optional_and_resets_for_a_changed_upload() -> None:
     assert not any(item.value == "RGB intensity histograms" for item in app.subheader)
 
 
-def test_audio_analysis_runs_on_request_from_audio_steganography() -> None:
+def test_audio_analysis_runs_on_request_from_audio_steganography(caplog) -> None:
     app = _app_with_upload(
         "Audio Steganography", 0, "sample.wav", _wav_bytes(), "audio/wav"
     )
@@ -100,12 +108,13 @@ def test_audio_analysis_runs_on_request_from_audio_steganography() -> None:
     )
     assert app.echarts_chart
     assert any(
-        item.label == "Download forensic report (JSON)"
+        item.label == "Download Consolidated Report"
         for item in app.get("download_button")
     )
+    _assert_no_arrow_conversion_warnings(caplog)
 
 
-def test_document_analysis_runs_on_request_from_document_steganography() -> None:
+def test_document_analysis_runs_on_request_from_document_steganography(caplog) -> None:
     app = _app_with_upload(
         "Document Steganography",
         0,
@@ -130,9 +139,10 @@ def test_document_analysis_runs_on_request_from_document_steganography() -> None
     )
     assert any("ZERO WIDTH SPACE" in str(item.value) for item in app.table)
     assert any(
-        item.label == "Download forensic report (JSON)"
+        item.label == "Download Consolidated Report"
         for item in app.get("download_button")
     )
+    _assert_no_arrow_conversion_warnings(caplog)
 
 
 @pytest.mark.parametrize(
@@ -152,6 +162,14 @@ def test_extract_workflows_offer_optional_advanced_analysis(
     assert any(item.value == "Extract Message" for item in app.subheader)
     assert any(
         item.label == "Run Advanced Analysis" for item in app.button
+    )
+    assert any(
+        item.label == "Download Consolidated Report"
+        for item in app.get("download_button")
+    )
+    assert any(
+        item.label == "Download Metadata Report"
+        for item in app.get("download_button")
     )
     assert not any(
         item.value

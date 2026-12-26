@@ -65,7 +65,10 @@ def _render_metadata_report(
     st.subheader("File Metadata Report")
     st.subheader("Basic file information")
     st.table(
-        report_data["basic_file_information"],
+        {
+            field: str(value)
+            for field, value in report_data["basic_file_information"].items()
+        },
         alt=f"Basic file information for {filename}",
     )
 
@@ -184,7 +187,7 @@ def _render_metadata_report(
         )
 
     st.download_button(
-        "Download JSON report",
+        "Download Metadata Report",
         data=report.to_json().encode("utf-8"),
         file_name=f"{Path(filename).stem}_metadata.json",
         mime="application/json",

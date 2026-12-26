@@ -132,7 +132,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
         for item in app.info
     )
     assert any(
-        button.label == "Download JSON report"
+        button.label == "Download Metadata Report"
         for button in app.get("download_button")
     )
 
@@ -148,7 +148,7 @@ def test_jpeg_is_analyzed_but_rejected_for_image_steganography() -> None:
         for item in app.info
     )
     assert any(
-        button.label == "Download JSON report"
+        button.label == "Download Metadata Report"
         for button in app.get("download_button")
     )
 
